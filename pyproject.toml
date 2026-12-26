@@ -16,6 +16,7 @@ dependencies = [
     "ddgs>=9",
     "pydantic-monty>=1.0,<2",
     "pillow>=11",
+    "cronsim>=2.6",
 ]
 
 [project.scripts]
@@ -28,7 +29,7 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools_scm]
 
 [tool.setuptools]
-packages = ["paimon", "paimon.tools"]
+packages = ["paimon", "paimon.serve", "paimon.tools"]
 
 [tool.setuptools.package-data]
 # The TUI stylesheet is loaded at runtime via PaimonApp.CSS_PATH, and the

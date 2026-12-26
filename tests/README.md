@@ -22,6 +22,7 @@ local patch. `FunctionModel` stubs still exercise the real agent loop.
 | Tool dispatch, file edits, validation and history | `test_tools.py` |
 | Permissions, shell processes/output and grep | `test_tools_permissions.py`, `test_tools_shell.py`, `test_tools_grep.py` |
 | Child agents and background commands / the turn driver | `test_agent_jobs.py` / `test_turns.py` |
+| The resident mode: chats and process / scheduler and its tools | `test_serve_hub.py` / `test_serve_cron.py` |
 | CLI arguments and end-to-end headless runs / renderer protocol | `test_cli.py` / `test_headless.py` |
 
 Other modules follow the production module name. For example:
