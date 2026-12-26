@@ -6,6 +6,7 @@ no other part of Paimon should be carrying around.
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -38,6 +39,11 @@ class Settings:
     cron_timeout: float = 1800.0
     timezone: str = "UTC"
     intro: str = DEFAULT_INTRO
+
+    @property
+    def bot_id(self) -> str:
+        """The public half of the token: which bot it is for."""
+        return self.telegram_token.partition(":")[0]
 
 
 def _bad(name: str, expected: str, value: object) -> SettingsError:
@@ -91,6 +97,9 @@ def load() -> Settings:
     if not isinstance(token, str) or not token.strip():
         raise SettingsError(f"no Telegram bot token: set serve.telegram.token in {config_path()} "
                             f"or {TOKEN_ENV}")
+    token = token.strip()
+    if not re.fullmatch(r"\d+:[\w-]+", token):
+        raise SettingsError("the Telegram bot token is not one: they look like 123456:ABC…")
     allow = telegram.get("allow")
     if not isinstance(allow, list) or not allow or not all(_is_number(i, int) for i in allow):
         raise SettingsError(f"{config_path()}: serve.telegram.allow must list the numeric Telegram user "
@@ -105,6 +114,6 @@ def load() -> Settings:
     intro = section.get("intro") or DEFAULT_INTRO
     if not isinstance(intro, str):
         raise _bad("intro", "a string or null", intro)
-    return Settings(telegram_token=token.strip(), telegram_allow=frozenset(allow),
+    return Settings(telegram_token=token, telegram_allow=frozenset(allow),
                     mode=_mode(section, "mode"), cron_mode=_mode(section, "cron_mode"),
                     cron_timeout=float(timeout), timezone=zone, intro=intro)

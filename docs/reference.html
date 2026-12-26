@@ -302,8 +302,10 @@
         <p>
           The agents get three kinds of tools of their own: <code>message</code> sends the user
           a text or a file, and <code>cron_add</code>, <code>cron_list</code> and
-          <code>cron_remove</code> manage the jobs. Jobs, the session each chat is in and the
-          files users sent are kept in <code>~/.local/share/paimon/serve/</code>.
+          <code>cron_remove</code> manage the jobs. Jobs and the session each chat is in are
+          kept in <code>~/.local/share/paimon/serve/</code>, apart for each working directory.
+          Files users send are saved in <code>inbox/</code> in the working directory. The jobs
+          file is only read at startup, so change it by hand only while Paimon is stopped.
         </p>
       </section>
 

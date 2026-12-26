@@ -230,12 +230,17 @@ def sessions_dir() -> Path:
     return data_dir() / "sessions"
 
 
-def _project_dir(cwd: Path) -> Path:
+def project_key(cwd: Path) -> str:
+    """The directory name under which what belongs to ``cwd`` is kept."""
     resolved = cwd.resolve()
     digest = hashlib.sha256(str(resolved).encode()).hexdigest()[:16]
     name = resolved.name or "root"
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
-    return sessions_dir() / f"{safe_name}-{digest}"
+    return f"{safe_name}-{digest}"
+
+
+def _project_dir(cwd: Path) -> Path:
+    return sessions_dir() / project_key(cwd)
 
 
 def _now() -> str:

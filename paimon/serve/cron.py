@@ -14,7 +14,7 @@ from cronsim import CronSim, CronSimError
 
 from ..turns import Outcome
 from .source import Event, Outlet, Policy, RunReport
-from .state import read_state_file, write_state_file
+from .state import StateError, read_state_file, write_state_file
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -142,7 +142,10 @@ class CronStore:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.jobs = {job["id"]: _load_job(job) for job in read_state_file(path).get("jobs", [])}
+        try:
+            self.jobs = {job["id"]: _load_job(job) for job in read_state_file(path).get("jobs", [])}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise StateError(f"{path} holds a job that cannot be read ({exc}). Fix or remove it") from exc
         # Set when the scheduler should look again.
         self.changed = asyncio.Event()
 

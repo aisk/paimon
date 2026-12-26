@@ -1,4 +1,7 @@
-"""What the resident mode remembers across restarts, except for its jobs."""
+"""What the resident mode remembers across restarts, except for its jobs.
+
+Kept per working directory, like the sessions it points to.
+"""
 
 import json
 from pathlib import Path
@@ -39,21 +42,23 @@ class State:
     def __init__(self, path: Path) -> None:
         self.path = path
         data = read_state_file(path)
-        self.telegram_offset: int = data.get("telegram_offset", 0)
+        # By bot: each numbers its messages by itself, so one bot's place in
+        # its queue would make another drop messages unread.
+        self.telegram_offsets: dict[str, int] = data.get("telegram_offsets", {})
         self._sessions: dict[str, dict] = data.get("conversations", {})
         # Notes for conversations that were not open, oldest first.
         self._notes: dict[str, list[str]] = data.get("notes", {})
 
     def save(self) -> None:
-        write_state_file(self.path, {"telegram_offset": self.telegram_offset,
+        write_state_file(self.path, {"telegram_offsets": self.telegram_offsets,
                                      "conversations": self._sessions, "notes": self._notes})
 
-    def session(self, conversation: str, cwd: Path) -> Session | None:
+    def session(self, conversation: str) -> Session | None:
         """The session the conversation was last in, if it is still there."""
         entry = self._sessions.get(conversation)
-        if entry is None or entry["cwd"] != str(cwd.resolve()) or not Path(entry["path"]).is_file():
+        if entry is None or not Path(entry["path"]).is_file():
             return None
-        return Session(Path(entry["path"]), entry["id"], cwd)
+        return Session(Path(entry["path"]), entry["id"], Path(entry["cwd"]))
 
     def bind(self, conversation: str, session: Session) -> None:
         self._sessions[conversation] = {"id": session.id, "path": str(session.path),

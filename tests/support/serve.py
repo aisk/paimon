@@ -22,7 +22,7 @@ CHAT = "test:1"
 
 
 def settings(**overrides) -> Settings:
-    return Settings(**{"telegram_token": "T0KEN", "telegram_allow": frozenset({7}), **overrides})
+    return Settings(**{"telegram_token": "1:T0KEN", "telegram_allow": frozenset({7}), **overrides})
 
 
 class FakeOutlet(Outlet):

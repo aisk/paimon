@@ -174,7 +174,7 @@ class PollTest(TelegramCase):
         seen = []
 
         async def emit(event) -> None:
-            seen.append(State(self.directory / "state.json").telegram_offset)
+            seen.append(State(self.directory / "state.json").telegram_offsets["123"])
             raise RuntimeError("and a failure does not end the polling")
 
         self.hub.emit = emit
@@ -183,6 +183,15 @@ class PollTest(TelegramCase):
             await until(lambda: len(self.server.of("getUpdates")) == 2)
         self.assertEqual(seen, [11])
         self.assertEqual(self.server.of("getUpdates")[1]["offset"], 11)
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+
+    async def test_another_bot_starts_from_its_own_place(self) -> None:
+        self.state.telegram_offsets["999"] = 5000
+        running = asyncio.create_task(self.source.run(self.hub))
+        await until(lambda: self.server.of("getUpdates"))
+        self.assertEqual(self.server.of("getUpdates")[0]["offset"], 0)
         running.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await running

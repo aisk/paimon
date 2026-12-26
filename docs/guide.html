@@ -275,6 +275,13 @@ cat log.txt | paimon -p "summarize this"</code></pre>
           Telegram chat, and it runs jobs on a schedule and sends you what they found.
         </p>
         <p>
+          Give it a directory of its own, such as <code>~/assistant</code>. Jobs, chats, memory
+          and skills belong to the directory it is started in, and the files you send land in its
+          <code>inbox/</code>. It refuses to start in your home directory, because the agent may
+          change files below the one it works in, and its own configuration would be among them.
+          One process serves one directory and one bot.
+        </p>
+        <p>
           Create a bot with <a href="https://t.me/BotFather">@BotFather</a> and add it to
           <code>~/.config/paimon/config.json</code> with your numeric user id. If you do not know
           the id, put <code>0</code>, start, write to the bot, and take the id from the log.

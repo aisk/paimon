@@ -6,6 +6,7 @@ import pytest
 from paimon.config import config_path
 from paimon.serve import main as main_module
 from paimon.serve import settings
+from paimon.serve.cron import CronStore
 from paimon.serve.state import State, StateError
 from paimon.session import Session
 
@@ -25,18 +26,19 @@ def test_defaults_are_the_cautious_ones():
 
 
 def test_the_token_may_come_from_the_environment_and_does_not_stay_there(monkeypatch):
-    monkeypatch.setenv(settings.TOKEN_ENV, "env:token")
+    monkeypatch.setenv(settings.TOKEN_ENV, "5:env")
     store({"telegram": {"allow": [7]}})
-    assert settings.load().telegram_token == "env:token"
+    assert settings.load().telegram_token == "5:env"
     assert settings.TOKEN_ENV not in os.environ
 
 
 @pytest.mark.parametrize("change, message", [
     ({"telegram": {"allow": [7]}}, "no Telegram bot token"),
-    ({"telegram": {"token": "t"}}, "allow"),
-    ({"telegram": {"token": "t", "allow": []}}, "allow"),
-    ({"telegram": {"token": "t", "allow": ["me"]}}, "allow"),
-    ({"telegram": {"token": "t", "allow": [True]}}, "allow"),
+    ({"telegram": {"token": "bot", "allow": [7]}}, "look like"),
+    ({"telegram": {"token": "1:t"}}, "allow"),
+    ({"telegram": {"token": "1:t", "allow": []}}, "allow"),
+    ({"telegram": {"token": "1:t", "allow": ["me"]}}, "allow"),
+    ({"telegram": {"token": "1:t", "allow": [True]}}, "allow"),
     ({"mode": "always"}, "serve.mode"),
     ({"cron_mode": None}, "serve.cron_mode"),
     ({"cron_timeout": 0}, "serve.cron_timeout"),
@@ -64,28 +66,80 @@ def test_serve_refuses_to_start_unconfigured(capsys):
     assert "no model configured" in capsys.readouterr().err
 
 
+@pytest.fixture
+def served(monkeypatch, tmp_path):
+    """Run main in a directory, and what it was about to serve."""
+    store(GOOD, model="test:stub")
+    calls = []
+
+    async def serve(settings, config, cwd, directory):
+        calls.append(directory)
+
+    monkeypatch.setattr(main_module, "_serve", serve)
+    monkeypatch.setattr(main_module, "_set_up_logging", lambda token: None)
+
+    def run(name: str) -> int:
+        (tmp_path / name).mkdir(exist_ok=True)
+        monkeypatch.chdir(tmp_path / name)
+        return main_module.main([])
+
+    return run, calls
+
+
+def test_each_directory_has_its_own_files(served):
+    run, calls = served
+    assert [run("a"), run("b"), run("a")] == [0, 0, 0]
+    assert calls[0] == calls[2] != calls[1]
+
+
+def test_a_directory_holding_the_config_is_refused(served, capsys):
+    run, calls = served
+    assert run(".") == 2  # tmp_path, which has config/ and data/ in it
+    assert "could change its permissions" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_a_config_linked_into_the_directory_is_refused(served, monkeypatch, tmp_path):
+    run, calls = served
+    (tmp_path / "work").mkdir()
+    real = tmp_path / "work" / "config.json"
+    config_path().rename(real)
+    try:
+        config_path().symlink_to(real)
+    except OSError:
+        pytest.skip("symlinks need a privilege here")
+    assert run("work") == 2 and calls == []
+
+
+@pytest.mark.parametrize("name, message", [("", "in this directory"), ("bot-123.lock", "this Telegram bot")])
+def test_a_directory_and_a_bot_are_served_once(served, monkeypatch, capsys, name, message):
+    run, calls = served
+    acquire = main_module.lockfile.acquire
+    monkeypatch.setattr(main_module.lockfile, "acquire",
+                        lambda path: path.name != (name or "lock") and acquire(path))
+    assert run("a") == 2 and calls == []
+    assert message in capsys.readouterr().err
+    monkeypatch.undo()
+    assert not main_module.lockfile._held
+
+
+def test_a_job_that_cannot_be_read_is_reported(tmp_path):
+    (tmp_path / "cron.json").write_text('{"version": 1, "jobs": [{"id": "a", "extra": 1}]}')
+    with pytest.raises(StateError, match="cannot be read"):
+        CronStore(tmp_path / "cron.json")
+
+
 def test_state_survives_a_restart(tmp_path):
     session = Session.create(tmp_path)
     state = State(tmp_path / "state.json")
-    state.telegram_offset = 5
+    state.telegram_offsets["1"] = 5
     state.bind("telegram:7", session)
     state.add_note("telegram:7", "one")
     again = State(tmp_path / "state.json")
-    assert again.telegram_offset == 5
-    assert again.session("telegram:7", tmp_path).id == session.id
-    assert again.session("telegram:7", tmp_path / "other") is None
+    assert again.telegram_offsets == {"1": 5}
+    assert again.session("telegram:7").id == session.id
+    assert again.session("telegram:8") is None
     assert again.notes("telegram:7") == ["one"]
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege there")
-def test_a_session_is_found_again_through_a_symlinked_directory(tmp_path):
-    (tmp_path / "real").mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(tmp_path / "real")
-    session = Session.create(link)
-    state = State(tmp_path / "state.json")
-    state.bind("telegram:7", session)
-    assert state.session("telegram:7", link).id == session.id
 
 
 def test_a_damaged_state_file_is_reported_and_kept(tmp_path):

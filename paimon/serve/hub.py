@@ -95,7 +95,7 @@ class Hub:
     async def _open(self, event: Event) -> Conversation | None:
         """Back into the conversation's session, or into a new one."""
         key = event.conversation
-        stored = self._state.session(key, self._cwd)
+        stored = self._state.session(key)
         toolset = {**without(REGISTRY, BACKGROUND_TOOLS),
                    "message": message_tool(event.outlet),
                    **cron_tools(self._store, key, self._settings.timezone)}

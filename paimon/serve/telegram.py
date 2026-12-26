@@ -66,6 +66,8 @@ class TelegramError(PaimonError):
 
 class TelegramApi:
     def __init__(self, token: str, client: httpx.AsyncClient | None = None) -> None:
+        # The public half of the token.
+        self.bot_id = token.partition(":")[0]
         self._base = f"https://api.telegram.org/bot{token}"
         self._files = f"https://api.telegram.org/file/bot{token}"
         self._client = client or httpx.AsyncClient()
@@ -242,7 +244,7 @@ class TelegramSource:
             try:
                 updates = await self.api.once(
                     "getUpdates", wait=_POLL_SECONDS + 10, timeout=_POLL_SECONDS,
-                    offset=self._state.telegram_offset,
+                    offset=self._state.telegram_offsets.get(self.api.bot_id, 0),
                     allowed_updates=["message", "callback_query"])
             except TelegramError as exc:
                 if exc.code in (401, 404):
@@ -258,7 +260,7 @@ class TelegramSource:
             if updates:
                 # Before they are handled: a message lost to a crash can be
                 # sent again, while one handled twice may do its work twice.
-                self._state.telegram_offset = updates[-1]["update_id"] + 1
+                self._state.telegram_offsets[self.api.bot_id] = updates[-1]["update_id"] + 1
                 self._state.save()
             for update in updates:
                 try:
