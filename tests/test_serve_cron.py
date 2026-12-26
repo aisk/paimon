@@ -125,6 +125,19 @@ class SchedulerTest(ServeCase):
         self.now += timedelta(seconds=seconds)
         self.store.changed.set()
 
+    async def test_it_stops_even_as_the_jobs_change(self) -> None:
+        # How far the change has got when it is stopped.
+        for steps in range(5):
+            with self.subTest(steps=steps):
+                serving = asyncio.create_task(self.cron.run(self.hub))
+                await asyncio.sleep(0.01)
+                self.store.changed.set()
+                for _ in range(steps):
+                    await asyncio.sleep(0)
+                serving.cancel()
+                await asyncio.wait({serving}, timeout=1)
+                self.assertTrue(serving.done())
+
     async def test_a_run_sends_its_final_answer_and_the_chat_knows_of_it(self) -> None:
         self.model.steps = [("message", {"text": "a file"}), "the report"]
         job = self.add()

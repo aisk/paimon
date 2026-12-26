@@ -1,6 +1,7 @@
 """Scheduled jobs: when they run, what is kept of them, and the source that starts them."""
 
 import asyncio
+import contextlib
 import logging
 import math
 import secrets
@@ -251,10 +252,11 @@ class CronSource:
             self.store.changed.clear()
             waits = [(job.next_run - self._clock()).total_seconds()
                      for job in self.store.jobs.values() if job.next_run is not None]
-            try:
-                await asyncio.wait_for(self.store.changed.wait(), max(0.0, min([_MAX_SLEEP, *waits])))
-            except asyncio.TimeoutError:
-                pass
+            # Not wait_for: on Python 3.11 it swallows a cancellation that comes
+            # just as the jobs change, and the scheduler would never stop.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(max(0.0, min([_MAX_SLEEP, *waits]))):
+                    await self.store.changed.wait()
 
     def _event(self, hub: "Hub", job: Job, due: datetime, now: datetime) -> Event:
         async def done(report: RunReport) -> None:
