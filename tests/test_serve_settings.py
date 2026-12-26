@@ -77,6 +77,17 @@ def test_state_survives_a_restart(tmp_path):
     assert again.notes("telegram:7") == ["one"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege there")
+def test_a_session_is_found_again_through_a_symlinked_directory(tmp_path):
+    (tmp_path / "real").mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    session = Session.create(link)
+    state = State(tmp_path / "state.json")
+    state.bind("telegram:7", session)
+    assert state.session("telegram:7", link).id == session.id
+
+
 def test_a_damaged_state_file_is_reported_and_kept(tmp_path):
     (tmp_path / "state.json").write_text("{")
     with pytest.raises(StateError):

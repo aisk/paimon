@@ -51,7 +51,7 @@ class State:
     def session(self, conversation: str, cwd: Path) -> Session | None:
         """The session the conversation was last in, if it is still there."""
         entry = self._sessions.get(conversation)
-        if entry is None or entry["cwd"] != str(cwd) or not Path(entry["path"]).is_file():
+        if entry is None or entry["cwd"] != str(cwd.resolve()) or not Path(entry["path"]).is_file():
             return None
         return Session(Path(entry["path"]), entry["id"], cwd)
 
