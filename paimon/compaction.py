@@ -9,8 +9,10 @@ import asyncio
 import json
 import weakref
 from dataclasses import dataclass, field
+from typing import Awaitable, Callable
 
 from genai_prices.data_snapshot import get_snapshot
+from pydantic_ai.exceptions import ModelEmptyResponseError, ModelHTTPError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
@@ -23,9 +25,10 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import Model
 
+from . import retry
 from .errors import PaimonError
 from .images import IMAGE_TOKENS, replace_images
-from .llm import ask_once
+from .llm import ask_once, response_text
 from .session import summary_message
 
 
@@ -35,8 +38,12 @@ class CompactionError(PaimonError):
 
 _TOOL_RESULT_LIMIT = 2_000
 
-# Output budget of the summary request itself.
+# Room for the summary: the output budget of the serialized request, and what
+# must be left of the window for the one asked in place.
 _SUMMARY_MAX_TOKENS = 2_048
+
+# Further room kept free in the window, for estimates that run low.
+_SUMMARY_SLACK = 2_000
 
 # Input bound for the summary request when the model's window is unknown.
 _DEFAULT_SUMMARY_INPUT_TOKENS = 60_000
@@ -201,7 +208,7 @@ def _bounded(serialized: str, window: int | None) -> str:
     and the tail (recent work) and elide the middle, cut at message-line
     boundaries.
     """
-    budget_tokens = (window - _SUMMARY_MAX_TOKENS - 2_000 if window
+    budget_tokens = (window - _SUMMARY_MAX_TOKENS - _SUMMARY_SLACK if window
                      else _DEFAULT_SUMMARY_INPUT_TOKENS)
     budget_bytes = max(8_000, budget_tokens * 4)
     byte_length = len(serialized.encode("utf-8"))
@@ -224,31 +231,12 @@ def _bounded(serialized: str, window: int | None) -> str:
             f"conversation omitted so this summary request fits the model ...]\n{tail}")
 
 
-async def compact(
-    messages: list[ModelMessage],
-    *,
-    model: Model,
-    keep_recent_tokens: int,
-    tokens_before: int,
-    tool_schemas: list[dict] | None = None,
-    system_prompt: str | None = None,
-    window: int | None = None,
-) -> CompactionResult | None:
-    """Summarize the old prefix and return a new effective context.
+# Seconds a provider is taken to keep a prompt cached. Few promise a time; most
+# are observed to drop it after five to ten minutes without a request.
+CACHE_LIFETIME = 600.0
 
-    ``window`` bounds the summary request's own input (see ``_bounded``); when
-    None a conservative default applies.
-
-    Finding the cut and serializing the prefix walk the whole history, so they
-    run off the event loop, as Agent.count_context_tokens does, on a snapshot
-    the loop can keep appending to meanwhile.
-    """
-    prepared = await asyncio.to_thread(_prepare, list(messages), keep_recent_tokens, window)
-    if prepared is None:
-        return None
-    kept_messages, conversation = prepared
-    prompt = f"""Summarize this coding-agent conversation as a checkpoint for another model.
-Do not continue the conversation or answer its questions. Be concise, but preserve exact
+# What a checkpoint must hold, however it is asked for.
+_CHECKPOINT = """Be concise, but preserve exact
 file paths, commands, errors, user requirements, completed work, and the next steps.
 
 Use these sections:
@@ -257,34 +245,130 @@ Use these sections:
 ## Progress
 ## Key Decisions
 ## Next Steps
-## Critical Context
+## Critical Context"""
 
-<conversation>
-{conversation}
-</conversation>"""
+# Asked at the end of the conversation itself. Marked so the model answers it
+# rather than taking it for the user's next instruction. Tools are ruled out in
+# words: they have to stay declared for the prefix to match the cache, and a
+# tool_choice against them costs the cache on some providers (Anthropic) and
+# is not accepted by others (Z.AI).
+CHECKPOINT_PROMPT = f"""[checkpoint] The context is about to be compacted. Summarize the conversation
+above as a checkpoint for another model, which will continue the work without seeing it.
+Do not continue the conversation or answer its questions, and do not call any tool:
+reply with the checkpoint as plain text and nothing else.
+
+{_CHECKPOINT}"""
+
+# Puts a question to the model after a leading part of the conversation, sent
+# just as a turn sends it (see Agent._ask_after).
+AskAfterFn = Callable[[list[ModelMessage], ModelRequest], Awaitable[ModelResponse]]
+
+
+async def compact(
+    messages: list[ModelMessage],
+    *,
+    model: Model,
+    keep_recent_tokens: int,
+    tokens_before: int,
+    ask: AskAfterFn | None = None,
+    tool_schemas: list[dict] | None = None,
+    system_prompt: str | None = None,
+    window: int | None = None,
+) -> CompactionResult | None:
+    """Summarize the old prefix and return a new effective context.
+
+    The summary is asked for through ``ask``, as one more message after the
+    old prefix, which the provider has cached from the turns before. Where
+    that does not fit or gets no summary, or ``ask`` is None because nothing
+    is cached, the prefix is serialized into a request of its own: smaller,
+    since long tool results are cut, and bounded by ``window`` (see
+    ``_bounded``; when None a conservative default applies).
+
+    Finding the cut, measuring and serializing the prefix walk the whole
+    history, so they run off the event loop, as Agent.count_context_tokens
+    does, on a snapshot the loop can keep appending to meanwhile.
+    """
+    messages = list(messages)
+    cut, prefix_tokens = await asyncio.to_thread(
+        _split, messages, keep_recent_tokens, tokens_before, tool_schemas, system_prompt)
+    if cut <= 0:
+        return None
+    old = messages[:cut]
 
     async with _slot():
-        summary = await ask_once(
-            model,
-            [ModelRequest(parts=[
-                SystemPromptPart(content="You create context checkpoint summaries for an AI coding agent."),
-                UserPromptPart(content=prompt),
-            ])],
-            max_tokens=_SUMMARY_MAX_TOKENS,
-        )
-    if not summary.strip():
+        summary = ""
+        if ask is not None and _fits(prefix_tokens, window):
+            summary = await _summarize_in_place(ask, old)
+        if not summary:
+            summary = await _summarize_serialized(model, old, window)
+    if not summary:
         raise CompactionError("Context compaction returned an empty summary")
-    result = CompactionResult(summary.strip(), kept_messages, tokens_before, tokens_after=0)
+    result = CompactionResult(summary, messages[cut:], tokens_before, tokens_after=0)
     result.tokens_after = await asyncio.to_thread(
         count_tokens, result.messages, tool_schemas, system_prompt)
     return result
 
 
-def _prepare(messages: list[ModelMessage], keep_recent_tokens: int,
-             window: int | None) -> tuple[list[ModelMessage], str] | None:
-    """(the kept suffix, the bounded serialized prefix), or None when there
-    is nothing old enough to summarize."""
+def _split(messages: list[ModelMessage], keep_recent_tokens: int, tokens_before: int,
+           tool_schemas: list[dict] | None, system_prompt: str | None) -> tuple[int, int]:
+    """(where the kept suffix starts, the tokens of a request that sends only
+    what is before it).
+
+    ``tokens_before`` is mostly the provider's own count, and the estimate
+    runs high on the JSON around each message. So the estimate only says which
+    share of the context the prefix is: taken as it is, it would find most
+    prefixes too large just when the context is full.
+    """
     cut = find_cut_index(messages, keep_recent_tokens)
     if cut <= 0:
-        return None
-    return messages[cut:], _bounded(_serialize_messages(messages[:cut]), window)
+        return 0, 0
+    prefix = count_tokens(messages[:cut], tool_schemas, system_prompt)
+    return cut, tokens_before * prefix // (prefix + count_tokens(messages[cut:]))
+
+
+def _fits(prefix_tokens: int, window: int | None) -> bool:
+    """Whether the prefix leaves room for a summary. With no window on record
+    the provider is left to say: a refused request is not charged."""
+    return window is None or prefix_tokens <= window - _SUMMARY_MAX_TOKENS - _SUMMARY_SLACK
+
+
+async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
+    """The checkpoint as the model's next answer in the conversation, "" when
+    it has to be asked for the other way.
+
+    Its length is not capped: a cap is a setting no turn sends, and a thinking
+    model would spend it before the first word. A failure that is not about
+    what was sent (credentials, rate limit, network) raises, since the
+    serialized request would only meet it again.
+    """
+    try:
+        response = await ask(old, ModelRequest(parts=[UserPromptPart(content=CHECKPOINT_PROMPT)]))
+    except ModelEmptyResponseError:
+        return ""
+    except ModelHTTPError as exc:
+        if retry.is_context_overflow(exc) or retry.is_rejection(exc):
+            return ""
+        raise
+    # Text beside a tool call announces the call; it is no checkpoint.
+    return "" if response.tool_calls else response_text(response).strip()
+
+
+async def _summarize_serialized(model: Model, old: list[ModelMessage], window: int | None) -> str:
+    """The checkpoint asked for in a request of its own, over the prefix as
+    text, cut to what the window takes."""
+    conversation = await asyncio.to_thread(lambda: _bounded(_serialize_messages(old), window))
+    prompt = f"""Summarize this coding-agent conversation as a checkpoint for another model.
+Do not continue the conversation or answer its questions. {_CHECKPOINT}
+
+<conversation>
+{conversation}
+</conversation>"""
+    summary = await ask_once(
+        model,
+        [ModelRequest(parts=[
+            SystemPromptPart(content="You create context checkpoint summaries for an AI coding agent."),
+            UserPromptPart(content=prompt),
+        ])],
+        max_tokens=_SUMMARY_MAX_TOKENS,
+    )
+    return summary.strip()

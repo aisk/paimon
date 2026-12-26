@@ -11,6 +11,7 @@ import functools
 import re
 import time
 import weakref
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator, Callable, Collection, Sequence
 
@@ -54,8 +55,8 @@ from .events import (
     parse_args,
 )
 from .jobs import Jobs
-from .llm import (NoModelError, ask_once, build_model, models_for, request_settings,
-                  signed_in_plans, split_model_string, takes_thinking)
+from .llm import (NoModelError, ask_once, build_model, models_for, request_once,
+                  request_settings, signed_in_plans, split_model_string, takes_thinking)
 from .images import has_images, images_of, takes_images, with_images, without_images
 from .mentions import expand_mentions
 from .prompt import build_system_prompt
@@ -683,9 +684,11 @@ class Agent:
         else:
             tokens_before = await self.count_context_tokens()
 
+        model = self._model()
         result = await compaction.compact(
             self.history,
-            model=self._model(),
+            model=model,
+            ask=functools.partial(self._ask_after, model) if self._prefix_cached() else None,
             keep_recent_tokens=self.config.compaction_keep_recent_tokens,
             tokens_before=tokens_before,
             tool_schemas=self.tool_schemas,
@@ -753,18 +756,41 @@ class Agent:
                                  "of this agent is still in flight")
         self._in_flight = what
 
-    def _context(self, model: Model) -> list[ModelMessage]:
+    def _context(self, model: Model, history: list[ModelMessage] | None = None) -> list[ModelMessage]:
         """What a request over this conversation opens with: the system prompt,
-        then the history as ``model`` can take it.
+        then the history as ``model`` can take it, or only the part of it
+        given as ``history``.
 
         Every request that sends the history goes through here (turn steps,
-        the recap); the reviewer and compaction write their own text.
+        the recap, compaction); the reviewer writes its own text.
         """
         aliases = self._reported_ids.get((model.system, model.model_name), set())
-        history = _failures_as_text(_strip_foreign_thinking(self.history, model, aliases))
+        history = _failures_as_text(_strip_foreign_thinking(
+            self.history if history is None else history, model, aliases))
         if not self._sees_images(model):
             history = without_images(history)
         return [ModelRequest(parts=[SystemPromptPart(content=self.system_prompt)]), *history]
+
+    def _prefix_cached(self) -> bool:
+        """Whether the provider likely still has this conversation cached: it
+        has reported cache reads here, and its last answer is recent."""
+        answers = [message for message in self.history if isinstance(message, ModelResponse)]
+        return (any(answer.usage.cache_read_tokens for answer in answers)
+                and (datetime.now(timezone.utc) - answers[-1].timestamp).total_seconds() < compaction.CACHE_LIFETIME)
+
+    def _turn_settings(self, model: Model) -> dict:
+        return request_settings(model, self.session.id,
+                                self.run_options.thinking_level(self.config))
+
+    async def _ask_after(self, model: Model, history: list[ModelMessage],
+                         question: ModelRequest) -> ModelResponse:
+        """Put ``question`` to the model after ``history``, a leading part of
+        this conversation. All that comes before the question is what a turn
+        sends, settings included, so a provider that caches prefixes has it
+        cached. Nothing is recorded, and a tool call in the reply is not run.
+        """
+        return await request_once(model, [*self._context(model, history), question],
+                                  self._turn_settings(model), self._tool_definitions)
 
     def _sees_images(self, model: Model) -> bool:
         return (takes_images(model)
@@ -1326,8 +1352,7 @@ class Agent:
                 async with model_request_stream(
                     model,
                     request_messages,
-                    model_settings=request_settings(
-                        model, self.session.id, self.run_options.thinking_level(self.config)),
+                    model_settings=self._turn_settings(model),
                     model_request_parameters=parameters,
                 ) as stream:
                     async for event in stream:

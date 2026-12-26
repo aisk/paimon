@@ -1,18 +1,25 @@
 import asyncio
+import json
 import tempfile
 import threading
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from openai import AsyncOpenAI
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
     UserPromptPart,
 )
+from pydantic_ai.models import override_allow_model_requests
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.openai import OpenAIProvider
 
 from paimon import compaction
 from paimon.agent import Agent
@@ -104,6 +111,173 @@ class ManualCompactionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(agent.history, history)
             self.assertEqual(session.path.read_bytes(), log)
             self.assertEqual(agent.session.messages(), history)
+
+
+class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
+    """The summary is asked for on top of what the turns already sent, so a
+    provider that caches prefixes has it cached. Compared as sent, since any
+    difference in the bytes loses the cache."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cwd = Path(directory.name)
+        self.sent: list[dict] = []
+        # What the requests outside the turns are answered, in order: a
+        # message, or a status to fail with.
+        self.replies: list[dict | int] = [{"content": "## Goal\ncheckpoint"}]
+        self.hold: asyncio.Event | None = None
+        self.cached = 90
+        allowed = override_allow_model_requests(True)
+        allowed.__enter__()
+        self.addCleanup(allowed.__exit__, None, None, None)
+
+    async def _handle(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.sent.append(body)
+        base = {"id": "r1", "created": 0, "model": body["model"]}
+        if body.get("stream"):
+            chunks = [{"delta": {"role": "assistant", "content": f"answer {len(self.sent)}"}},
+                      {"delta": {}, "finish_reason": "stop"}]
+            lines = [json.dumps({**base, "object": "chat.completion.chunk",
+                                 "choices": [{"index": 0, "finish_reason": None, **chunk}]})
+                     for chunk in chunks]
+            lines.append(json.dumps({**base, "object": "chat.completion.chunk", "choices": [], "usage": {
+                "prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105,
+                "prompt_tokens_details": {"cached_tokens": self.cached}}}))
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content="".join(f"data: {line}\n\n" for line in [*lines, "[DONE]"]))
+        if self.hold is not None:
+            await self.hold.wait()
+        reply = self.replies.pop(0)
+        if isinstance(reply, int):
+            return httpx.Response(reply, json={"error": {"message": "no"}})
+        return httpx.Response(200, json={
+            **base, "object": "chat.completion",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": None, **reply}}]})
+
+    async def _agent(self, name: str = "gpt-5.5", **settings) -> Agent:
+        """An agent after two turns, with all but the last answer to compact."""
+        client = AsyncOpenAI(api_key="k", max_retries=0, http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(self._handle)))
+        model = OpenAIChatModel(name, provider=OpenAIProvider(openai_client=client))
+        building = patch("paimon.agent.build_model", return_value=model)
+        building.start()
+        self.addCleanup(building.stop)
+        agent = Agent.open(cwd=self.cwd, session=self._session(), config=Config(
+            model=f"openai:{name}", compaction_keep_recent_tokens=1, **settings))
+        self.addCleanup(agent.close)
+        for prompt in ("first", "second"):
+            [event async for event in agent.run(prompt)]
+        return agent
+
+    def _session(self):
+        session = make_session(self.cwd)
+        session.append_system_prompt("snapshot")
+        return session
+
+    async def test_the_request_is_the_turns_own_with_a_question_after_it(self) -> None:
+        agent = await self._agent(thinking="high")
+        result = await agent.compact_now()
+
+        _, turn, summary = self.sent
+        self.assertEqual(json.dumps(summary["messages"][:-1]), json.dumps(turn["messages"]))
+        self.assertEqual(summary["messages"][-1],
+                         {"role": "user", "content": compaction.CHECKPOINT_PROMPT})
+        streaming = {"messages", "stream", "stream_options"}
+        self.assertEqual(json.dumps({k: v for k, v in summary.items() if k not in streaming}),
+                         json.dumps({k: v for k, v in turn.items() if k not in streaming}))
+        # What a request built apart from the turn's would most easily lose.
+        self.assertEqual(summary["prompt_cache_key"], agent.session.id)
+        self.assertEqual(summary["reasoning_effort"], "high")
+        self.assertTrue(summary["tools"])
+
+        self.assertEqual(result.summary, "## Goal\ncheckpoint")
+        self.assertEqual(result.kept_messages, agent.history[1:])
+        self.assertEqual(agent.session.messages(), agent.history)
+
+    async def test_without_a_warm_cache_it_is_only_sent_serialized(self) -> None:
+        self.cached = 0
+        agent = await self._agent()
+        await agent.compact_now()
+        self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+        agent.close()
+        self.sent.clear()
+        self.cached, self.replies = 90, [{"content": "checkpoint"}]
+        agent = await self._agent()
+        agent.history[-1].timestamp -= timedelta(seconds=compaction.CACHE_LIFETIME + 1)
+        await agent.compact_now()
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+    async def test_a_tool_call_runs_nothing_and_the_summary_is_asked_for_apart(self) -> None:
+        call = {"id": "c1", "type": "function",
+                "function": {"name": "shell", "arguments": json.dumps({"command": "touch ran"})}}
+        self.replies.insert(0, {"content": "Let me look first.", "tool_calls": [call]})
+        agent = await self._agent()
+        result = await agent.compact_now()
+
+        self.assertEqual(result.summary, "## Goal\ncheckpoint")
+        self.assertFalse((self.cwd / "ran").exists())
+        self.assertEqual(len(self.sent), 4)
+        self.assertNotIn("tools", self.sent[-1])
+        self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+    async def test_an_empty_or_refused_reply_is_asked_for_apart(self) -> None:
+        for reply in ({"content": " "}, 400, 413, 422):
+            with self.subTest(reply=reply):
+                self.sent.clear()
+                self.replies = [reply, {"content": "checkpoint"}]
+                agent = await self._agent()
+                self.assertEqual((await agent.compact_now()).summary, "checkpoint")
+                self.assertEqual(len(self.sent), 4)
+                agent.close()
+
+    async def test_other_failures_are_not_asked_a_second_time(self) -> None:
+        for status in (401, 403, 429, 500):
+            with self.subTest(status=status):
+                self.sent.clear()
+                self.replies = [status, {"content": "checkpoint"}]
+                agent = await self._agent()
+                with self.assertRaises(ModelHTTPError):
+                    await agent.compact_now()
+                self.assertEqual(len(self.sent), 3)
+                agent.close()
+
+    async def test_no_summary_either_way_is_an_error(self) -> None:
+        self.replies = [{"content": ""}, {"content": ""}]
+        agent = await self._agent()
+        history = list(agent.history)
+        with self.assertRaises(compaction.CompactionError):
+            await agent.compact_now()
+        self.assertEqual(agent.history, history)
+
+    async def test_a_prefix_the_window_cannot_take_is_only_sent_serialized(self) -> None:
+        agent = await self._agent("mystery-1", compaction_enabled=False,
+                                  compaction_context_window=4_100)
+        await agent.compact_now()
+
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+    async def test_cancelling_the_request_leaves_history_and_log_alone(self) -> None:
+        agent = await self._agent()
+        history, log = list(agent.history), agent.session.path.read_bytes()
+        self.hold = asyncio.Event()
+        task = asyncio.ensure_future(agent.compact_now())
+        while len(self.sent) < 3:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertEqual(agent.history, history)
+        self.assertEqual(agent.session.path.read_bytes(), log)
+        self.assertEqual(len(self.sent), 3)
+        self.hold = None
+        self.assertIsNotNone(await agent.compact_now(), "and it can be compacted again")
 
 
 class CompactionTokenCountTest(unittest.IsolatedAsyncioTestCase):

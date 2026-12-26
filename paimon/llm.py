@@ -21,7 +21,7 @@ from importlib import metadata
 from typing import Sequence
 
 from pydantic_ai.direct import model_request
-from pydantic_ai.messages import ModelMessage, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models import KnownModelName, Model, ModelRequestParameters, infer_model
 from pydantic_ai.providers import infer_provider_class
 
@@ -322,20 +322,27 @@ def request_settings(model: Model, cache_key: str | None = None,
     return settings
 
 
-async def ask_once(model: Model, messages: list[ModelMessage], *, max_tokens: int,
-                   tools: Sequence = (), cache_key: str | None = None) -> str:
-    """One request outside the turn loop, answered as plain text.
-
-    Not streamed and not retried: the callers are a checkpoint summary and a
-    recap, which have nobody watching the words arrive and a caller that
-    decides what a failure means. A reply holding only tool calls comes back
-    as the empty string.
-    """
-    response = await model_request(
+async def request_once(model: Model, messages: list[ModelMessage], settings: dict,
+                       tools: Sequence = ()) -> ModelResponse:
+    """One request outside the turn loop, not streamed and not retried: nobody
+    watches its words arrive, and the caller decides what a failure means."""
+    return await model_request(
         model,
         messages,
-        model_settings={"max_tokens": max_tokens, **request_settings(model, cache_key)},
+        model_settings=settings,
         model_request_parameters=ModelRequestParameters(
             function_tools=list(tools), allow_text_output=True),
     )
+
+
+async def ask_once(model: Model, messages: list[ModelMessage], *, max_tokens: int,
+                   tools: Sequence = (), cache_key: str | None = None) -> str:
+    """A request_once answered as plain text. A reply holding only tool calls
+    comes back as the empty string."""
+    response = await request_once(
+        model, messages, {"max_tokens": max_tokens, **request_settings(model, cache_key)}, tools)
+    return response_text(response)
+
+
+def response_text(response: ModelResponse) -> str:
     return "".join(part.content for part in response.parts if isinstance(part, TextPart))

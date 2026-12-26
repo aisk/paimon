@@ -150,6 +150,23 @@ class CompactTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNot(thread, threading.main_thread())
 
 
+class PrefixFitTest(unittest.TestCase):
+    """Whether the old prefix can be sent as it is, with the summary after it."""
+
+    def test_the_prefix_is_its_share_of_the_measured_context(self) -> None:
+        messages = [_user("x" * 40_000), _assistant("y" * 40_000)]
+        cut, prefix = compaction._split(messages, 1, 10_000, None, None)
+        self.assertEqual(cut, 1)
+        # The estimate alone says 10,000 for each message; the provider
+        # counted that much for both.
+        self.assertAlmostEqual(prefix, 5_000, delta=50)
+
+    def test_it_has_to_leave_room_for_the_summary(self) -> None:
+        self.assertTrue(compaction._fits(95_000, 100_000))
+        self.assertFalse(compaction._fits(97_000, 100_000))
+        self.assertTrue(compaction._fits(97_000, None))
+
+
 class BoundedSummaryInputTest(unittest.TestCase):
     """COMPACT-1: the summary request must itself fit the model's window."""
 

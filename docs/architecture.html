@@ -177,6 +177,15 @@
           <code>paimon log</code> and the agent's own history tools still see everything.
         </p>
         <p>
+          While the provider still has the conversation cached, the summary is asked for as
+          one more message after that older part, sent with the
+          system prompt, tools and settings of an ordinary turn, so a provider that caches
+          prompt prefixes charges most of it at the cached rate. A tool call in the reply is
+          never run. When nothing is cached, or that request would not fit the model's window,
+          is refused, or brings back no summary, the older part is sent as text in a request of
+          its own, with long tool results cut.
+        </p>
+        <p>
           The header carries a format version. A log written by a newer Paimon is refused
           rather than misread.
         </p>
