@@ -15,6 +15,11 @@ from typing import Collection, Sequence
 from .skills import Skill, format_skills_for_prompt
 
 CONTEXT_FILE = "AGENTS.md"
+MEMORY_FILE = "MEMORY.md"
+
+# What is loaded of MEMORY.md. It rides along with every request, so it is held
+# to an index; the details belong in files the model reads when it needs them.
+MEMORY_MAX_CHARS = 8_000
 
 _INTRO = """You are Paimon, a concise coding assistant operating in a terminal.
 
@@ -66,14 +71,15 @@ _GUIDELINES: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
-def instructions(tool_names: Collection[str] | None = None) -> str:
+def instructions(tool_names: Collection[str] | None = None, intro: str | None = None) -> str:
     """The fixed part of the prompt, for an agent holding ``tool_names``.
 
     None keeps every guideline, for callers with no toolset to narrow by.
+    ``intro`` replaces the opening that says who the agent is.
     """
     lines = [text for needs, text in _GUIDELINES
              if tool_names is None or all(name in tool_names for name in needs)]
-    return _INTRO + "\n\nGuidelines:\n" + "\n".join(f"- {line}" for line in lines)
+    return (intro or _INTRO) + "\n\nGuidelines:\n" + "\n".join(f"- {line}" for line in lines)
 
 
 def _terminal_description() -> str:
@@ -168,9 +174,35 @@ def load_context_files(cwd: Path) -> list[tuple[Path, str]]:
     return found
 
 
+def load_memory(cwd: Path, tool_names: Collection[str] | None = None) -> str:
+    """The prompt's block for ``cwd``'s MEMORY.md, "" when there is none.
+
+    Only cwd's own, unlike AGENTS.md: it is what the agent wrote down while
+    working here, and there has to be one file it keeps up to date.
+    """
+    path = cwd / MEMORY_FILE
+    try:
+        if not path.is_file():
+            return ""
+        content = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    if len(content) > MEMORY_MAX_CHARS:
+        content = (f"{content[:MEMORY_MAX_CHARS]}\n\n[{MEMORY_FILE} is {len(content)} characters; "
+                   f"only the first {MEMORY_MAX_CHARS} are loaded. Move details into files "
+                   "under memory/ and keep this one an index.]")
+    block = f'\n\n<memory path="{path}">\n{content}\n</memory>'
+    if tool_names is None or "edit_file" in tool_names:
+        block += (f"\n{MEMORY_FILE} is your long-term memory for this directory. Keep it a short "
+                  "index, one line per fact or pointer, with the details in files under memory/. "
+                  "Update it when you learn something worth keeping, and delete what is stale.")
+    return block
+
+
 def build_system_prompt(cwd: Path, skills: Sequence[Skill] = (),
-                        tool_names: Collection[str] | None = None) -> str:
-    prompt = instructions(tool_names)
+                        tool_names: Collection[str] | None = None,
+                        intro: str | None = None) -> str:
+    prompt = instructions(tool_names, intro)
 
     context_files = load_context_files(cwd)
     if context_files:
@@ -178,6 +210,8 @@ def build_system_prompt(cwd: Path, skills: Sequence[Skill] = (),
         for path, content in context_files:
             prompt += f'<project_instructions path="{path}">\n{content}\n</project_instructions>\n\n'
         prompt += "</project_context>"
+
+    prompt += load_memory(cwd, tool_names)
 
     skills_block = format_skills_for_prompt(skills)
     if skills_block:

@@ -384,12 +384,12 @@ class TurnDriverTest(unittest.IsolatedAsyncioTestCase):
             seen.append(event)
 
         job.sink = sink
-        record = self.agent.record_shell
+        record = self.agent.record
 
-        def broken(command: str, output: str) -> None:
+        def broken(message) -> None:
             raise OSError("disk full")
 
-        self.agent.record_shell = broken
+        self.agent.record = broken
         job.submit("go")
         await settle()
         job.record_shell("ls", "a.txt")
@@ -401,7 +401,7 @@ class TurnDriverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[-1], TurnOver(job.result))
 
         # Still held, not lost: the next item's end records it.
-        self.agent.record_shell = record
+        self.agent.record = record
         job.submit("next")
         await self.finish(job)
         self.assertEqual(self.agent.shell_runs, [("ls", "a.txt")])

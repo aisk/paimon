@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
+from pydantic_ai.messages import ModelRequest
+
 from .events import UserInput
 from .mentions import mentioned_images
 from .compaction import CompactionResult
@@ -130,10 +132,10 @@ class TurnDriver:
         self._item: asyncio.Task | None = None
         # The event that closes the item in flight, set by the item itself.
         self._over = None
-        # "!" runs that finished while an item was in flight, as (command,
-        # output): a turn takes them at its next step, and whatever is left
+        # Ready-made messages ("!" runs, notes) that came while an item was in
+        # flight: a turn takes them at its next step, and whatever is left
         # when the item ends is recorded before anything else runs.
-        self._held: list[tuple[str, str]] = []
+        self._held: list[ModelRequest] = []
         agent.pending = self._take_pending
         agent.jobs.on_changed = self._jobs_changed
 
@@ -229,20 +231,20 @@ class TurnDriver:
         self._notify()
 
     def _record_held(self) -> str | None:
-        """Record the "!" runs held while the item was in flight: None, or
+        """Record the messages held while the item was in flight: None, or
         what went wrong.
 
-        A run that cannot be recorded stays held, with the ones after it, so
+        One that cannot be recorded stays held, with the ones after it, so
         it is not lost: the next turn takes it at its first step, and the end
         of the next item tries again.
         """
-        runs, self._held = self._held, []
-        for index, (command, output) in enumerate(runs):
+        held, self._held = self._held, []
+        for index, message in enumerate(held):
             try:
-                self.agent.record_shell(command, output)
+                self.agent.record(message)
             except Exception as exc:  # noqa: BLE001 — reported through the outcome
-                self._held = runs[index:] + self._held
-                return f'a "!" run could not be recorded yet ({_describe(exc)})'
+                self._held = held[index:] + self._held
+                return f"a message could not be recorded yet ({_describe(exc)})"
         return None
 
     def _failed(self, over, problem: str):
@@ -350,7 +352,11 @@ class TurnDriver:
         return True
 
     def record_shell(self, command: str, output: str) -> None:
-        """Let the agent in on a "!" run the user made.
+        """Let the agent in on a "!" run the user made."""
+        self.record(shell_message(command, output))
+
+    def record(self, message: ModelRequest) -> None:
+        """Put a ready-made message in the history without starting a turn.
 
         Recorded at once when nothing is in flight. Otherwise held: a turn
         takes it at its next step, since a message inserted between a tool
@@ -364,9 +370,9 @@ class TurnDriver:
         if self.killed:
             return
         if self._item is None:
-            self.agent.record_shell(command, output)
+            self.agent.record(message)
         else:
-            self._held.append((command, output))
+            self._held.append(message)
 
     def interrupt(self) -> None:
         item = self._item
@@ -404,12 +410,12 @@ class TurnDriver:
     # ---- the agent's hooks --------------------------------------------------
 
     def _take_pending(self) -> list:
-        """What the running turn takes at its next step: held "!" runs first,
-        since they happened before anything still queued was typed, then the
+        """What the running turn takes at its next step: held messages first,
+        since they came before anything still queued was typed, then the
         queued prompts."""
-        runs, self._held = self._held, []
+        held, self._held = self._held, []
         texts = self.take_queued() if self.take_queued is not None else []
-        return [shell_message(*run) for run in runs] + texts
+        return held + texts
 
     def _jobs_changed(self) -> None:
         """One of the agent's jobs started, ended or reported.

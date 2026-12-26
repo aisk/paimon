@@ -235,6 +235,13 @@ def _merge_provider(data: dict, provider: str, fields: dict) -> None:
         data.pop("providers", None)
 
 
+def read_section(name: str) -> dict:
+    """One top-level object of the config exactly as stored, {} when there is
+    none: for a part of Paimon whose settings only it reads."""
+    section = _read_file_config(config_path()).get(name)
+    return dict(section) if isinstance(section, dict) else {}
+
+
 def read_provider(provider: str) -> dict:
     """One provider's entry exactly as stored, {} when there is none.
 
@@ -336,6 +343,9 @@ class Config:
     skills: list[str] = field(default_factory=list)
     # Give the model the run_code tool (see paimon.codemode).
     code_mode: bool = True
+    # What the system prompt opens with, over the built-in "You are Paimon, a
+    # concise coding assistant". Edited by hand.
+    intro: str | None = None
 
     @classmethod
     def load(cls) -> "Config":
@@ -369,6 +379,7 @@ class Config:
                                               "compaction.context_window"),
             skills=[str(p) for p in skills] if isinstance(skills, list) else [],
             code_mode=setting(data, "code_mode", "bool", cls.code_mode),
+            intro=setting(data, "intro", "text", None),
         )
 
     def provider_auth(self, model: str | None = None) -> tuple[str | None, str | None]:

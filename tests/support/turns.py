@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from pydantic_ai.messages import ModelResponse, TextPart, ThinkingPart
 
+from paimon.session import shell_text
 from paimon.tools.background import _TaskOutput
 
 
@@ -54,8 +55,8 @@ class FakeAgent:
             raise RuntimeError(self.fail)
         return None
 
-    def record_shell(self, command: str, output: str) -> None:
-        self.shell_runs.append((command, output))
+    def record(self, message) -> None:
+        self.shell_runs.append(shell_text(message))
 
     def report(self, notice: str) -> None:
         """A job of this agent's reported, the way Jobs._notify tells it."""

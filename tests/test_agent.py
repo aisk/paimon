@@ -40,7 +40,7 @@ class AgentSystemPromptTest(unittest.TestCase):
 
             self.assertEqual(first.system_prompt, "snapshot")
             self.assertEqual(session.system_prompt(), "snapshot")
-            generate.assert_called_once_with(cwd, [], frozenset(REGISTRY))
+            generate.assert_called_once_with(cwd, [], frozenset(REGISTRY), None)
 
             def snapshots() -> list[str]:
                 return [json.loads(line)["content"]

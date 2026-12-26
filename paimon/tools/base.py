@@ -71,6 +71,9 @@ class Tool:
     call in the same response, so the loop may run it alongside its
     neighbours instead of after them.
 
+    ``inherited`` is whether an agent this one starts is given it too. A tool
+    that acts for one conversation, such as sending to its user, is not.
+
     ``summary`` describes a call of the tool on one line from its arguments,
     for the TUI's tool entries; None leaves it to generic_summary().
     """
@@ -80,6 +83,7 @@ class Tool:
     run: Callable[[dict, Path, str, ToolContext], object] | None
     access: str = "none"
     parallel: bool = False
+    inherited: bool = True
     summary: Callable[[dict], str] | None = None
 
     def summarize(self, args: dict) -> str:

@@ -135,6 +135,13 @@ def _settled(slot: ToolReturnPart, result: ToolResult,
                                outcome=result.status, metadata=kept or None)
 
 
+def _compose_prompt(cwd: Path, skills: Sequence[Skill], tool_names: Collection[str],
+                    config: Config, appended: str | None) -> str:
+    """The whole system prompt of an agent, ``appended`` role included."""
+    prompt = build_system_prompt(cwd, skills, tool_names, config.intro)
+    return f"{prompt}\n\n{appended}" if appended else prompt
+
+
 def _held(toolset: dict[str, Tool] | None, config: Config, options: RunOptions) -> dict[str, Tool]:
     """The tools an agent opened with ``toolset`` under ``config`` and
     ``options`` really holds.
@@ -381,7 +388,8 @@ class Agent:
                  toolset: dict[str, Tool] | None = None,
                  model_override: str | None = None,
                  skills: Sequence[Skill] = (),
-                 skill_diagnostics: Sequence[SkillDiagnostic] = ()):
+                 skill_diagnostics: Sequence[SkillDiagnostic] = (),
+                 appended: str | None = None):
         self.cwd = Path(cwd or Path.cwd())
         # The skills listed in the system prompt and expandable by /skill:name,
         # with whatever discovery had to complain about (for the UI to show).
@@ -419,6 +427,8 @@ class Agent:
         self.todos: list[dict] = []
         self.session = session
         self.system_prompt = system_prompt
+        # The part of it given by append_system_prompt, for refresh_prompt.
+        self._appended = appended
         self.history: list[ModelMessage] = session.messages()
         # This agent's tool set; None means everything in REGISTRY.
         self.toolset = _held(toolset, self.config, self.run_options)
@@ -499,27 +509,49 @@ class Agent:
         try:
             if is_new:
                 appended = append_system_prompt.strip() if append_system_prompt else None
-                system_prompt = build_system_prompt(cwd, skills, tool_names)
-                if appended:
-                    system_prompt += f"\n\n{appended}"
+                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended)
                 session.append_system_prompt(system_prompt, appended=appended)
             else:
                 session.require_supported_format()
                 stored, appended = session.system_prompt_parts()
                 if stored is None:
                     raise SessionIncompleteError("Session does not contain a persisted system prompt")
-                system_prompt = build_system_prompt(cwd, skills, tool_names)
-                if appended:
-                    system_prompt += f"\n\n{appended}"
+                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended)
                 if system_prompt != stored:
                     session.append_system_prompt(system_prompt, appended=appended)
             return cls(session, system_prompt, cwd=cwd, confirm=confirm, ask=ask, mode=mode,
                        config=config, run_options=run_options, toolset=toolset,
                        model_override=model_override,
-                       skills=skills, skill_diagnostics=skill_diagnostics)
+                       skills=skills, skill_diagnostics=skill_diagnostics, appended=appended)
         except BaseException:
             session.unlock()
             raise
+
+    def refresh_prompt(self) -> bool:
+        """Rebuild the parts of the system prompt that go stale (the date,
+        AGENTS.md, MEMORY.md, the skills), as resuming the session would, and
+        say whether anything changed.
+
+        For an agent that stays open for days. A changed prompt costs the
+        provider's cached prefix, so when to call it is the caller's choice.
+        Raises ``AgentBusyError`` while a turn or a compaction is in flight.
+        """
+        if self._in_flight is not None:
+            raise AgentBusyError(f"cannot refresh the prompt: a {self._in_flight} "
+                                 "of this agent is still in flight")
+        skills, diagnostics = discover_skills(
+            self.cwd, extra_paths=self.run_options.skill_paths(self.config),
+            include_defaults=not self.run_options.no_skills)
+        prompt = _compose_prompt(self.cwd, skills, frozenset(self.toolset), self.config,
+                                 self._appended)
+        self.skills, self.skill_diagnostics = list(skills), list(diagnostics)
+        if prompt == self.system_prompt:
+            return False
+        self.session.append_system_prompt(prompt, appended=self._appended)
+        self.system_prompt = prompt
+        # Its token count was measured with the old prompt in front.
+        self._usage_anchor = None
+        return True
 
     def close(self) -> None:
         """Stop what this agent started and release its session. Idempotent.
@@ -771,8 +803,9 @@ class Agent:
         """
         return await user_shell(command, self.cwd, self.tool_context)
 
-    def record_shell(self, command: str, output: str) -> None:
-        """Persist a "!" run so the model sees what the user just did.
+    def record(self, message: ModelRequest) -> None:
+        """Persist a ready-made message, such as a "!" run (shell_message), so
+        the model sees it at the next turn.
 
         Only between turns. While one is running the message belongs in the
         pending queue instead, which the loop drains between steps — appended
@@ -780,9 +813,13 @@ class Agent:
         ``AgentBusyError`` while a turn or a compaction is in flight.
         """
         if self._in_flight is not None:
-            raise AgentBusyError(f"cannot record a shell run: a {self._in_flight} "
+            raise AgentBusyError(f"cannot record a message: a {self._in_flight} "
                                  "of this agent is still in flight")
-        self._append_message(shell_message(command, output))
+        self._append_message(message)
+
+    def record_shell(self, command: str, output: str) -> None:
+        """``record`` a command the user ran themselves."""
+        self.record(shell_message(command, output))
 
     # ---- Tools the agent loop runs itself ----------------------------------
     # These mutate agent-held state, so they cannot go through
@@ -945,7 +982,8 @@ class Agent:
             run_options=self.run_options, confirm=confirm,
             # Narrowed from this agent's own set, so a parent that was given
             # less never hands more to what it starts.
-            toolset=without(self.toolset, SUBAGENT_DENIED),
+            toolset={name: tool for name, tool in without(self.toolset, SUBAGENT_DENIED).items()
+                     if tool.inherited},
             model_override=model or self.model_override,
             # Marked as this session's child so it stays out of the session
             # lists and out of `paimon -c`.
