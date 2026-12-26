@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -8,7 +9,7 @@ from paimon.serve import main as main_module
 from paimon.serve import settings
 from paimon.serve.cron import CronStore
 from paimon.serve.state import State, StateError
-from paimon.session import Session
+from paimon.session import Session, data_dir
 
 GOOD = {"telegram": {"token": "123:abc", "allow": [7]}, "timezone": "Asia/Tokyo"}
 
@@ -119,8 +120,9 @@ def test_a_directory_and_a_bot_are_served_once(served, monkeypatch, capsys, name
                         lambda path: path.name != (name or "lock") and acquire(path))
     assert run("a") == 2 and calls == []
     assert message in capsys.readouterr().err
-    monkeypatch.undo()
-    assert not main_module.lockfile._held
+    # Its own only: other tests of the same process may hold theirs.
+    serving = (data_dir() / "serve").resolve()
+    assert not [path for path in main_module.lockfile._held if Path(path).is_relative_to(serving)]
 
 
 def test_a_job_that_cannot_be_read_is_reported(tmp_path):
