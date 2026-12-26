@@ -41,6 +41,7 @@ paimon --web                        # the same UI in a browser
 paimon -p "what does cli.py do?"    # one answer on stdout, no UI
 cat log.txt | paimon -p "summarize this"
 paimon login zai --api-key-env ZAI_API_KEY
+paimon serve                        # stay running, answer over Telegram, run scheduled jobs
 paimon install-skill                # teach Claude Code or Codex to use Paimon as a worker
 ```
 

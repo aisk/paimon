@@ -44,6 +44,7 @@
         <li><a href="#palette">Command palette</a></li>
         <li><a href="#tools">Tools</a></li>
         <li><a href="#config">config.json</a></li>
+        <li><a href="#serve">The serve settings</a></li>
         <li><a href="#output">Headless output</a></li>
         <li><a href="#exit-codes">Exit codes</a></li>
         <li><a href="#environment">Environment and files</a></li>
@@ -142,6 +143,13 @@
                 <td>Install the skill that teaches another coding agent to drive Paimon.
                   <code>--target claude</code> (the default) or <code>codex</code>, or
                   <code>--dest DIR</code> for anywhere else.</td>
+              </tr>
+              <tr>
+                <td><code>paimon serve</code></td>
+                <td>Stay running in this directory, answer over Telegram and run scheduled jobs.
+                  See the <a href="./guide.html#serve">guide</a>. Exits 0 when stopped by a
+                  signal, 2 when it cannot start with what is <a href="#serve">configured</a>,
+                  1 on any other failure.</td>
               </tr>
             </tbody>
           </table>
@@ -266,6 +274,36 @@
         <p>
           A setting of the wrong type stops Paimon with a message naming it. The file is never
           rewritten around a mistake.
+        </p>
+      </section>
+
+      <section aria-labelledby="serve">
+        <h2 id="serve">The serve settings</h2>
+        <p>
+          The <code>serve</code> object of <code>config.json</code> is read by
+          <code>paimon serve</code> alone, when it starts. All of it is edited by hand.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>key</th><th>default</th><th>meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>telegram.token</code></td><td>none</td><td>The bot's token. Without it, <code>PAIMON_TELEGRAM_TOKEN</code> is used.</td></tr>
+              <tr><td><code>telegram.allow</code></td><td>none</td><td>The numeric ids of the users who may talk to the bot. Required.</td></tr>
+              <tr><td><code>mode</code></td><td><code>auto</code></td><td>The permission mode of chat turns.</td></tr>
+              <tr><td><code>cron_mode</code></td><td><code>auto</code></td><td>The permission mode of scheduled runs. Nobody can approve a call there, so what the reviewer refuses stays refused.</td></tr>
+              <tr><td><code>cron_timeout</code></td><td><code>1800</code></td><td>Seconds a scheduled run may take.</td></tr>
+              <tr><td><code>timezone</code></td><td>the system's</td><td>The IANA timezone of schedules that name none.</td></tr>
+              <tr><td><code>intro</code></td><td><code>null</code></td><td>What the system prompt opens with, in place of the built-in “personal assistant” one. The top-level <code>intro</code> does not apply here.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The agents get three kinds of tools of their own: <code>message</code> sends the user
+          a text or a file, and <code>cron_add</code>, <code>cron_list</code> and
+          <code>cron_remove</code> manage the jobs. Jobs, the session each chat is in and the
+          files users sent are kept in <code>~/.local/share/paimon/serve/</code>.
         </p>
       </section>
 

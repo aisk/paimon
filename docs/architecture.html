@@ -44,6 +44,7 @@
         <li><a href="#turn">A turn, step by step</a></li>
         <li><a href="#tools">Tools and the gate</a></li>
         <li><a href="#jobs">Agents and background commands</a></li>
+        <li><a href="#serve">The resident mode</a></li>
         <li><a href="#sessions">The session log</a></li>
         <li><a href="#models">Models</a></li>
         <li><a href="#modules">Module map</a></li>
@@ -101,7 +102,8 @@
           next request can still be built on.
         </p>
         <p>
-          In the TUI, <code>turns.py</code> sits between a pane and its agent. It serializes
+          In the TUI and in <code>paimon serve</code>, <code>turns.py</code> sits between a pane
+          or a chat and its agent. It serializes
           turns and compactions, and wakes the agent for another turn when a job it started has
           something to report.
         </p>
@@ -145,6 +147,18 @@
           When a job ends, its result is delivered to the parent as a message, and the parent
           runs another turn to react to it. A UI that wants to show a job sets the
           <code>open_job</code> hook, which is how the TUI gives each one a tab.
+        </p>
+      </section>
+
+      <section aria-labelledby="serve">
+        <h2 id="serve">The resident mode</h2>
+        <p>
+          <code>serve/</code> uses the rest of Paimon and is used by none of it. A source turns
+          what happened, a chat message or a due job, into an event; the hub in
+          <code>hub.py</code> gives it to the conversation it belongs to, or to a run of its own;
+          and an outlet carries the text back. <code>telegram.py</code> is a source and an
+          outlet, <code>cron.py</code> only a source, and another way in would be one more of
+          either.
         </p>
       </section>
 
@@ -192,6 +206,7 @@ flowchart TD
     subgraph entry["Entry points"]
         CLI["cli.py"]
         Commands["commands.py&lt;br/&gt;status / login / model / sessions / log / install-skill"]
+        Serve["serve/&lt;br/&gt;resident mode: Telegram, scheduled jobs"]
         Headless["headless.py&lt;br/&gt;-p, one-shot"]
         App["app.py&lt;br/&gt;Textual TUI / --web"]
     end
@@ -227,10 +242,13 @@ flowchart TD
 
     CLI --&gt; Commands
     CLI --&gt; Headless
+    Commands --&gt; Serve
     CLI --&gt; App
     CLI --&gt; Config
 
     Headless --&gt; AgentLoop
+    Serve --&gt; Turns
+    Serve --&gt; AgentLoop
     Headless --&gt; Mentions
 
     App --&gt; Pane

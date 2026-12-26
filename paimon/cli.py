@@ -59,7 +59,8 @@ def main() -> None:
                "login (log in to a provider without the UI), model (set the default model), "
                "sessions (list resumable sessions), "
                "log (inspect a session's event log), "
-               "install-skill (teach a calling code agent how to drive paimon)",
+               "install-skill (teach a calling code agent how to drive paimon), "
+               "serve (stay running and answer over Telegram)",
     )
     parser.add_argument("-r", "--resume", nargs="?", const="", default=None, metavar="ID",
                         help="resume a session: with a session id prefix resume it directly, "

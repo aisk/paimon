@@ -41,6 +41,7 @@ paimon --web                        # 在浏览器里使用同一套 UI
 paimon -p "what does cli.py do?"    # 不启动 UI，答案输出到 stdout
 cat log.txt | paimon -p "summarize this"
 paimon login zai --api-key-env ZAI_API_KEY
+paimon serve                        # 常驻运行，通过 Telegram 对话并执行定时任务
 paimon install-skill                # 教 Claude Code 或 Codex 把 Paimon 当作 worker 使用
 ```
 

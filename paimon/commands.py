@@ -1,8 +1,8 @@
 """Machine-facing subcommands: probe and provision without opening the UI.
 
 These exist so another program (a shell script, a calling code agent) can
-check whether Paimon is ready and log it in non-interactively. Nothing here
-talks to the network: ``status`` constructs the configured model offline to
+check whether Paimon is ready and log it in non-interactively. Apart from
+``serve``, which hands over to paimon.serve, nothing here talks to the network: ``status`` constructs the configured model offline to
 prove the provider SDK and its credentials resolve, ``login`` and ``model``
 validate shape and persist, the first real turn is what proves the credentials
 work.
@@ -12,6 +12,7 @@ with resolvable credentials and 1 when not;
 ``login`` and ``model`` exit 0 on success and 1 on any refusal, with the
 reason on stderr;
 ``log`` exits 0 on success and 1 when the session cannot be found.
+``serve`` runs until it is stopped; see paimon.serve.main.
 """
 
 import argparse
@@ -491,6 +492,14 @@ def install_skill(argv: list) -> int:
     return 0
 
 
+def serve(argv: list) -> int:
+    """Stay running and answer over Telegram."""
+    # Imported here: it brings in the whole agent, which no other command needs.
+    from .serve.main import main
+
+    return main(argv)
+
+
 # Dispatched by cli.main before its own parser runs; each entry takes the
 # remaining argv and returns the process exit code.
 REGISTRY = {
@@ -500,4 +509,5 @@ REGISTRY = {
     "sessions": sessions,
     "log": log,
     "install-skill": install_skill,
+    "serve": serve,
 }

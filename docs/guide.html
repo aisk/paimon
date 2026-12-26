@@ -47,6 +47,7 @@
         <li><a href="#web-search">Web search</a></li>
         <li><a href="#look">Thinking effort and themes</a></li>
         <li><a href="#headless">Without the UI</a></li>
+        <li><a href="#serve">Always on, over Telegram</a></li>
         <li><a href="#subagent">As a subagent</a></li>
         <li><a href="#library">From Python</a></li>
         <li><a href="#elsewhere">In a browser, and in Herdr</a></li>
@@ -264,6 +265,66 @@ cat log.txt | paimon -p "summarize this"</code></pre>
           single JSON object with the outcome and the session id. <code>--timeout</code> and
           <code>--max-tool-calls</code> bound a run. The session is saved either way, so a
           follow-up is <code>paimon -r ID -p "..."</code>.
+        </p>
+      </section>
+
+      <section aria-labelledby="serve">
+        <h2 id="serve">Always on, over Telegram</h2>
+        <p>
+          <code>paimon serve</code> keeps running in one directory. You talk to it from a
+          Telegram chat, and it runs jobs on a schedule and sends you what they found.
+        </p>
+        <p>
+          Create a bot with <a href="https://t.me/BotFather">@BotFather</a> and add it to
+          <code>~/.config/paimon/config.json</code> with your numeric user id. If you do not know
+          the id, put <code>0</code>, start, write to the bot, and take the id from the log.
+        </p>
+        <pre><code>"serve": {
+  "telegram": {"token": "123456:ABC…", "allow": [123456789]}
+}</code></pre>
+        <p>
+          <code>/new</code> starts a new session and <code>/stop</code> interrupts the current
+          turn. Anything else is a prompt, <code>/skill:name</code> and photos and files
+          included. What you send while it works joins the turn under way.
+        </p>
+        <p>
+          Ask for a job in plain words: “every morning at nine, run the news skill and send me
+          the result”. Each run starts from nothing but its prompt, in a session of its own, and
+          you can reply to what it sent. A run missed while the process was down is made up for
+          once; one that a crash cut short is reported and not repeated.
+        </p>
+        <p>
+          Chat turns run in <code>auto</code> mode rather than <code>yolo</code>, and what the
+          reviewer leaves open is asked with buttons. A scheduled run has nobody to ask. If the
+          reviewer refuses work you want done, set <code>cron_mode</code> to <code>yolo</code>,
+          knowing that nothing then stands between a job and your machine. The other
+          <a href="./reference.html#serve">settings</a> are in the reference.
+        </p>
+        <p>
+          To keep it running under systemd, save this as
+          <code>~/.config/systemd/user/paimon.service</code>, then run
+          <code>systemctl --user enable --now paimon</code>:
+        </p>
+        <pre><code>[Unit]
+Description=Paimon
+After=network.target
+
+[Service]
+WorkingDirectory=%h/assistant
+ExecStart=%h/.local/bin/paimon serve
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target</code></pre>
+        <h3 id="memory">Memory</h3>
+        <p>
+          A <code>MEMORY.md</code> in the working directory is loaded into the system prompt, and
+          the agent keeps it up to date. It is meant as a short index, with the details in files
+          under <code>memory/</code>; only its first 8,000 characters are loaded.
+          <code>paimon serve</code> creates one when there is none. The terminal UI loads it too
+          but never creates it, so a project without the file is not affected.
         </p>
       </section>
 
