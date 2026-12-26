@@ -1,8 +1,9 @@
 import asyncio
 from unittest.mock import patch
 
+from paimon.jobs import Job
 from paimon.serve import conversation as conversation_module
-from paimon.serve.source import FatalSourceError
+from paimon.serve.source import Event, FatalSourceError, Policy
 from paimon.session import Session
 
 from tests.support.agent import session_records
@@ -156,6 +157,204 @@ class QuestionTest(ServeCase):
         await self.say("green")
         await until(lambda: len(self.sent) == 2)
         self.assertIn("User answered: green", str(self.model.requests[-1]))
+
+
+class IdleCompactionTest(ServeCase):
+    """Most of these run what waits for the idle time themselves, with none to
+    wait for, so nothing depends on when a timer fires."""
+
+    def start(self, *more, **overrides) -> None:
+        # Everything but the last message is old enough to summarize.
+        config = {"compaction_keep_recent_tokens": 1, **overrides.pop("config", {})}
+        super().start(*more, config=config, **{"compact_tokens": 1, **overrides})
+
+    @property
+    def chat(self):
+        return self.hub._conversations[CHAT]
+
+    async def talk(self, text: str = "one") -> None:
+        answered = len(self.sent)
+        await self.say(text)
+        await until(lambda: len(self.sent) > answered)
+        await self.quiet()
+
+    async def compacting(self) -> asyncio.Event:
+        """A chat in the middle of its compaction, and what holds that up."""
+        self.model.summary_gate = asyncio.Event()
+        await self.talk()
+        await self.chat._compact_when_idle(0)
+        await until(lambda: self.model.summaries)
+        return self.model.summary_gate
+
+    def assert_as_logged(self) -> None:
+        self.assertEqual(self.chat.agent.session.messages(), self.chat.agent.history)
+
+    async def test_a_quiet_chat_is_compacted_once_after_each_turn(self) -> None:
+        self.start(compact_idle=0.01)
+        with self.assertLogs("paimon.serve", "INFO") as logs:
+            await self.talk("the secret")
+            await until(lambda: len(self.model.summaries) == 1)
+            await self.quiet()
+            self.assertTrue(self.chat._idle.done())
+        self.assertEqual(self.sent, ["done"])
+        said = [line for line in logs.output if "compacted" in line]
+        self.assertEqual(len(said), 1)
+        self.assertRegex(said[0], r"compacted while idle, \d+ tokens to about \d+$")
+        self.assertNotIn("secret", said[0])
+        self.assert_as_logged()
+
+        await self.talk("two")
+        self.assertIn("a checkpoint", str(self.model.requests[-1]))
+        await until(lambda: len(self.model.summaries) == 2)
+
+    async def test_the_user_sees_nothing_of_it(self) -> None:
+        gate = await self.compacting()
+        busied = self.source.out.busied
+        self.assertIsNone(self.chat._typing)
+        gate.set()
+        await self.quiet()
+        self.assertEqual((self.sent, self.source.out.busied), (["done"], busied))
+
+    async def test_a_short_context_is_left_alone(self) -> None:
+        self.start(compact_tokens=1_000_000)
+        await self.talk()
+        await self.chat._compact_when_idle(0)
+        self.assertFalse(self.chat.driver.is_busy)
+        self.assertEqual(self.model.summaries, [])
+
+    async def test_it_can_be_turned_off(self) -> None:
+        for off in ({"compact_idle": None}, {"config": {"compaction_enabled": False}}):
+            with self.subTest(off=off):
+                self.start(**off)
+                await self.talk()
+                self.assertIsNone(self.chat._idle)
+                await self.hub._shut_down()
+
+    async def test_a_scheduled_run_is_not_compacted(self) -> None:
+        self.start(compact_idle=0.001)
+        reports = []
+
+        async def done(report) -> None:
+            reports.append(report)
+
+        with patch.object(conversation_module.Conversation, "_compact_when_idle") as waiting:
+            await self.hub.emit(Event("cron:a", "work", self.source.out,
+                                      Policy("yolo", interactive=False, ephemeral=True), done=done))
+            await until(lambda: reports)
+        self.assertTrue(reports[0].result.finished)
+        waiting.assert_not_called()
+        self.assertEqual(self.model.summaries, [])
+
+    async def test_messages_during_it_are_answered_at_once_and_in_order(self) -> None:
+        await self.compacting()  # never let go: only cancelling it gets on
+        history = list(self.chat.agent.history)
+        for text in ("two", "three", "four"):
+            await self.say(text)
+        await until(lambda: len(self.sent) == 2)
+        await self.quiet()
+        self.assertEqual(self.sent, ["done", "done"])
+        self.assertEqual(self.model.user_texts(), ["one", "two\n\nthree\n\nfour"])
+        self.assertEqual(self.chat.agent.history[:2], history)
+        self.assert_as_logged()
+        self.assertFalse(self.chat._idle.done())
+
+    async def test_a_message_just_before_it_starts_is_not_kept_waiting(self) -> None:
+        self.model.summary_gate = asyncio.Event()
+        await self.talk()
+        await self.chat._compact_when_idle(0)
+        self.assertTrue(self.chat._compacting)
+        await self.say("two")
+        await until(lambda: len(self.sent) == 2)
+        self.assertEqual(self.model.summaries, [])
+        self.assertEqual(self.model.user_texts(), ["one", "two"])
+
+    async def test_new_during_it_starts_over(self) -> None:
+        await self.compacting()
+        old = self.chat.agent
+        history = list(old.history)
+        await self.say("", kind="new")
+        self.assertFalse(old.session.locked)
+        self.assertEqual(old.session.messages(), history)
+        await self.talk("fresh")
+        self.assertEqual(self.sent, ["done", "Started a new session.", "done"])
+        self.assertEqual(self.model.user_texts(), ["fresh"])
+
+    async def test_stop_during_it_has_nothing_to_stop(self) -> None:
+        await self.compacting()
+        await self.say("", kind="stop")
+        await self.quiet()
+        self.assertEqual(self.sent, ["done", "Nothing is running."])
+        await self.talk("two")
+        self.assertEqual(self.model.user_texts(), ["one", "two"])
+
+    async def test_shutting_down_during_it_is_silent(self) -> None:
+        await self.compacting()
+        agent, waiting = self.chat.agent, self.chat._idle
+        history = list(agent.history)
+        await self.hub._shut_down()
+        self.assertEqual(self.sent, ["done"])
+        self.assertFalse(agent.session.locked)
+        self.assertEqual(agent.session.messages(), history)
+        await asyncio.gather(waiting, return_exceptions=True)
+        self.assertTrue(waiting.cancelled())
+
+    async def test_a_failure_is_logged_and_left_until_the_next_turn(self) -> None:
+        self.start(compact_idle=0.01)
+        self.model.summary_error = ValueError("boom")
+        with self.assertLogs("paimon.serve", "WARNING") as logs:
+            await self.talk()
+            await until(lambda: self.model.summaries)
+            await self.quiet()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("could not compact while idle: boom", logs.output[0])
+        self.assertTrue(self.chat._idle.done())
+        self.assertEqual((self.sent, len(self.model.summaries)), (["done"], 1))
+        self.assert_as_logged()
+
+        self.model.summary_error = None
+        await self.talk("two")
+        await until(lambda: len(self.model.summaries) == 2)
+
+    async def test_a_note_neither_restarts_the_wait_nor_gets_lost(self) -> None:
+        await self.talk()
+        waiting = self.chat._idle
+        self.hub.note(CHAT, "before")
+        self.assertIs(self.chat._idle, waiting)
+        self.assertFalse(waiting.done())
+
+        gate = self.model.summary_gate = asyncio.Event()
+        await self.chat._compact_when_idle(0)
+        await until(lambda: self.model.summaries)
+        self.hub.note(CHAT, "during")
+        gate.set()
+        await self.quiet()
+        self.assertIn("during", str(self.chat.agent.history[-1]))
+        self.assert_as_logged()
+
+    async def test_a_chat_whose_agents_are_at_work_is_not_idle(self) -> None:
+        await self.talk()
+        jobs = self.chat.agent.jobs
+        jobs._table["a1"] = Job("agent", task=asyncio.get_running_loop().create_future())
+        await self.chat._compact_when_idle(0)
+        self.assertFalse(self.chat.driver.is_busy)
+        # Ended, with a report the user's /stop left waiting.
+        del jobs._table["a1"]
+        jobs.notices.append("agent a1 finished")
+        await self.chat._compact_when_idle(0)
+        self.assertFalse(self.chat.driver.is_busy)
+
+    async def test_a_question_waiting_for_its_answer_is_not_idle(self) -> None:
+        await self.talk()
+        self.model.steps = [("ask_user", {"question": "Which?", "options": ["red", "blue"]})]
+        self.source.out.pick = asyncio.get_running_loop().create_future()
+        await self.say("go")
+        await until(lambda: self.source.out.asked)
+        self.assertIsNone(self.chat._idle)
+        await self.chat._compact_when_idle(0)
+        self.assertFalse(self.chat._compacting)
+        self.source.out.pick.set_result(0)
+        await until(lambda: len(self.sent) == 2)
+        self.assertEqual(self.model.summaries, [])
 
 
 class ProcessTest(ServeCase):

@@ -115,7 +115,9 @@ class Hub:
         if agent is None:
             agent = self._agent(event, toolset, append_system_prompt=event.context or None)
         self._state.bind(key, agent.session)
-        conversation = Conversation(key, agent, event.outlet, event.policy)
+        conversation = Conversation(key, agent, event.outlet, event.policy,
+                                    compact_idle=self._settings.compact_idle,
+                                    compact_tokens=self._settings.compact_tokens)
         self._conversations[key] = conversation
         for text in self._state.notes(key):
             conversation.note(text)

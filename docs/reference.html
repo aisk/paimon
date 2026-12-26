@@ -294,6 +294,8 @@
               <tr><td><code>mode</code></td><td><code>auto</code></td><td>The permission mode of chat turns.</td></tr>
               <tr><td><code>cron_mode</code></td><td><code>auto</code></td><td>The permission mode of scheduled runs. Nobody can approve a call there, so what the reviewer refuses stays refused.</td></tr>
               <tr><td><code>cron_timeout</code></td><td><code>1800</code></td><td>Seconds a scheduled run may take.</td></tr>
+              <tr><td><code>compact_idle</code></td><td><code>480</code></td><td>Seconds after its last turn at which a chat with a long context is summarized, once, before the provider drops it from its prompt cache. Past ten minutes the summary itself is charged in full. <code>false</code> turns it off, and so does <code>compaction.enabled: false</code>.</td></tr>
+              <tr><td><code>compact_tokens</code></td><td><code>50000</code></td><td>The context has to be longer than this for <code>compact_idle</code> to apply.</td></tr>
               <tr><td><code>timezone</code></td><td>the system's</td><td>The IANA timezone of schedules that name none.</td></tr>
               <tr><td><code>intro</code></td><td><code>null</code></td><td>What the system prompt opens with, in place of the built-in “personal assistant” one. The top-level <code>intro</code> does not apply here.</td></tr>
             </tbody>

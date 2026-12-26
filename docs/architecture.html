@@ -160,6 +160,11 @@
           outlet, <code>cron.py</code> only a source, and another way in would be one more of
           either.
         </p>
+        <p>
+          A long chat that goes quiet is compacted shortly before the provider would drop it from
+          its prompt cache, counted from its last turn. A message that arrives meanwhile cancels
+          the compaction, which leaves the history as it was, and starts its turn.
+        </p>
       </section>
 
       <section aria-labelledby="sessions">

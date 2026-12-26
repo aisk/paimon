@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from pydantic_ai.messages import UserPromptPart
+from pydantic_ai.messages import ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from paimon.config import Config
@@ -29,6 +29,7 @@ class FakeOutlet(Outlet):
     def __init__(self) -> None:
         self.sent: list = []
         self.asked: list[tuple[str, list[str]]] = []
+        self.busied = 0
         # What choose answers; a future is waited for.
         self.pick: int | None | asyncio.Future = None
         self.fail = False
@@ -37,6 +38,9 @@ class FakeOutlet(Outlet):
         if self.fail:
             raise RuntimeError("no network")
         self.sent.append(text if file is None else (text, file))
+
+    async def busy(self) -> None:
+        self.busied += 1
 
     async def choose(self, text, options, timeout) -> int | None:
         self.asked.append((text, options))
@@ -114,6 +118,11 @@ class Script:
         self.gate: asyncio.Event | None = None
         self.requests: list = []
         self.tools: list[str] = []
+        # The same for a compaction: what asked for a summary, what to fail
+        # it with, and what it waits for.
+        self.summaries: list = []
+        self.summary_error: Exception | None = None
+        self.summary_gate: asyncio.Event | None = None
 
     def user_texts(self) -> list[str]:
         """What the last request showed as the user's messages."""
@@ -135,7 +144,15 @@ class Script:
             else:
                 yield step
 
-        return FunctionModel(stream_function=stream)
+        async def summarize(messages, info):
+            self.summaries.append(list(messages))
+            if self.summary_gate is not None:
+                await self.summary_gate.wait()
+            if self.summary_error is not None:
+                raise self.summary_error
+            return ModelResponse(parts=[TextPart("a checkpoint")])
+
+        return FunctionModel(summarize, stream_function=stream)
 
 
 class ServeCase(unittest.IsolatedAsyncioTestCase):
@@ -155,13 +172,13 @@ class ServeCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.start()
 
-    def start(self, *more, **overrides) -> None:
+    def start(self, *more, config: dict | None = None, **overrides) -> None:
         """A hub as a newly started process has it."""
         self.source = FakeSource()
         self.store = CronStore(self.files / "cron.json")
         self.state = State(self.files / "state.json")
-        self.hub = Hub(settings(**overrides), Config(model="test:stub", recap_enabled=False), self.cwd,
-                       self.state, self.store, [self.source, *more])
+        self.hub = Hub(settings(**overrides), Config(**{"model": "test:stub", "recap_enabled": False, **(config or {})}),
+                       self.cwd, self.state, self.store, [self.source, *more])
 
     @property
     def sent(self) -> list:

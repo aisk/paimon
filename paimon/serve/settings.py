@@ -5,6 +5,7 @@ no other part of Paimon should be carrying around.
 """
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -37,6 +38,12 @@ class Settings:
     mode: str = "auto"
     cron_mode: str = "auto"
     cron_timeout: float = 1800.0
+    # Seconds after its last turn at which a chat is compacted, None for never,
+    # and the tokens its context must be over. By default just before a
+    # provider drops its prompt cache (see compaction.CACHE_LIFETIME), and only
+    # where a summary costs less than sending the context again.
+    compact_idle: float | None = 480.0
+    compact_tokens: int = 50_000
     timezone: str = "UTC"
     intro: str = DEFAULT_INTRO
 
@@ -108,6 +115,15 @@ def load() -> Settings:
     timeout = section.get("cron_timeout", Settings.cron_timeout)
     if not _is_number(timeout, (int, float)) or timeout <= 0:
         raise _bad("cron_timeout", "a positive number of seconds", timeout)
+    idle = section.get("compact_idle", Settings.compact_idle)
+    if idle is False:
+        idle = None
+    # Bounded above as well, which also refuses the NaN and Infinity json reads.
+    elif not _is_number(idle, (int, float)) or not 0 < idle < math.inf:
+        raise _bad("compact_idle", "a positive number of seconds, or false to turn it off", idle)
+    tokens = section.get("compact_tokens", Settings.compact_tokens)
+    if not _is_number(tokens, int) or tokens <= 0:
+        raise _bad("compact_tokens", "a positive whole number of tokens", tokens)
     zone = section.get("timezone") or system_timezone()
     if not isinstance(zone, str) or not _is_zone(zone):
         raise _bad("timezone", 'an IANA name such as "Asia/Tokyo"', zone)
@@ -116,4 +132,5 @@ def load() -> Settings:
         raise _bad("intro", "a string or null", intro)
     return Settings(telegram_token=token, telegram_allow=frozenset(allow),
                     mode=_mode(section, "mode"), cron_mode=_mode(section, "cron_mode"),
-                    cron_timeout=float(timeout), timezone=zone, intro=intro)
+                    cron_timeout=float(timeout), compact_idle=idle, compact_tokens=tokens,
+                    timezone=zone, intro=intro)

@@ -30,7 +30,7 @@ from .session import shell_message
 # to what its jobs did. Distinct from None, which tells the driver to stop.
 WAKE = object()
 
-# Inbox sentinel for a compaction the user asked for.
+# Inbox sentinel for a compaction asked for between turns.
 COMPACT = object()
 
 # What a wake-up turn leaves instead of a TurnOver when it found nothing to
@@ -75,12 +75,12 @@ class TurnOver:
 
 @dataclass(frozen=True)
 class CompactionStarted:
-    """A compaction the user asked for has started. Its first event."""
+    """A compaction asked for between turns has started. Its first event."""
 
 
 @dataclass(frozen=True)
 class CompactionOver:
-    """A compaction the user asked for is over, however it ended.
+    """A compaction asked for between turns is over, however it ended.
 
     ``compacted`` is the agent's CompactionResult when it succeeded, and None
     when it succeeded with nothing to compact or did not succeed at all.
@@ -218,7 +218,7 @@ class TurnDriver:
         # A job that ended during the last step has not been reported: the
         # loop only looks between steps. Refused when a queued prompt has just
         # been submitted, which reports it anyway. Not after a turn the user
-        # stopped or that failed, nor a compaction the user stopped: the
+        # stopped or that failed, nor a compaction that was stopped: the
         # notice waits for whatever runs next.
         if over is None:
             wakes = True

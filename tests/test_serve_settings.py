@@ -24,6 +24,15 @@ def test_defaults_are_the_cautious_ones():
     loaded = settings.load()
     assert (loaded.mode, loaded.cron_mode, loaded.timezone) == ("auto", "auto", "Asia/Tokyo")
     assert loaded.telegram_allow == {7}
+    assert (loaded.compact_idle, loaded.compact_tokens) == (480, 50_000)
+
+
+def test_compacting_an_idle_chat_is_set_and_turned_off():
+    store({**GOOD, "compact_idle": 90.5, "compact_tokens": 1000})
+    loaded = settings.load()
+    assert (loaded.compact_idle, loaded.compact_tokens) == (90.5, 1000)
+    store({**GOOD, "compact_idle": False})
+    assert settings.load().compact_idle is None
 
 
 def test_the_token_may_come_from_the_environment_and_does_not_stay_there(monkeypatch):
@@ -43,6 +52,9 @@ def test_the_token_may_come_from_the_environment_and_does_not_stay_there(monkeyp
     ({"mode": "always"}, "serve.mode"),
     ({"cron_mode": None}, "serve.cron_mode"),
     ({"cron_timeout": 0}, "serve.cron_timeout"),
+    *[({"compact_idle": bad}, "serve.compact_idle must be .* false to turn it off")
+      for bad in (0, -1, True, None, "480", float("nan"), float("inf"))],
+    *[({"compact_tokens": bad}, "serve.compact_tokens") for bad in (0, -1, 1.5, True, False, None, "1")],
     ({"timezone": "Mars/Base"}, "serve.timezone"),
     ({"intro": 3}, "serve.intro"),
 ])

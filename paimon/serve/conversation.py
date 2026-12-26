@@ -9,7 +9,7 @@ import time
 from ..agent import Agent
 from ..session import job_message
 from ..tools.permissions import confirm_origin
-from ..turns import Outcome, TurnDriver, TurnOver
+from ..turns import CompactionOver, CompactionStarted, Outcome, TurnDriver, TurnOver
 from .relay import Relay
 from .source import Outlet, Policy
 
@@ -27,16 +27,26 @@ _BUSY_EVERY = 4.0
 
 
 class Conversation:
-    def __init__(self, key: str, agent: Agent, outlet: Outlet, policy: Policy) -> None:
+    def __init__(self, key: str, agent: Agent, outlet: Outlet, policy: Policy, *,
+                 compact_idle: float | None, compact_tokens: int) -> None:
         self.key = key
         self.agent = agent
         self.outlet = outlet
         self._relay = Relay(outlet, policy.relay)
         self._queue: list[str] = []
         self._last_turn = time.monotonic()
+        # None for never. Someone who turned compaction off does not want one
+        # behind their back either.
+        self._compact_idle = compact_idle if agent.config.compaction_enabled else None
+        self._compact_tokens = compact_tokens
+        # Waits for the chat to have been idle long enough.
+        self._idle: asyncio.Task | None = None
+        # From when an idle compaction is asked for until it is over.
+        self._compacting = False
         # What the user is told when a turn is cut short.
         self._stopped = "Stopped."
-        # Set while no turn is under way, its last message included.
+        # Set while no turn is under way, its last message included, and no
+        # compaction.
         self._quiet = asyncio.Event()
         self._quiet.set()
         self._typing: asyncio.Task | None = None
@@ -61,9 +71,11 @@ class Conversation:
             self._answer.set_result(text)
         elif self.driver.is_busy:
             self._queue.append(text)
+            if self._compacting:
+                # The message is sent once the compaction has unwound.
+                self.driver.interrupt()
         else:
-            self._refresh()
-            self.driver.submit(text)
+            self._submit(text)
 
     def stop(self) -> bool:
         """Stop the turn and the agents it started. False when nothing runs."""
@@ -72,7 +84,8 @@ class Conversation:
         for job_id in running:
             self.agent.jobs.stop(job_id)
             self.driver.record(job_message(f"agent {job_id} was stopped by the user"))
-        busy = self.driver.is_busy
+        # A compaction nobody was told of is ended too, but is nothing to report.
+        busy = self.driver.is_busy and not self._compacting
         self.driver.interrupt()
         return busy or bool(running)
 
@@ -81,15 +94,20 @@ class Conversation:
         self.driver.record(job_message(text))
 
     async def close(self, reason: str = "Stopped.", grace: float = 10.0) -> None:
-        """End the conversation, giving a running turn ``grace`` seconds to
-        record where it was and say so."""
+        """End the conversation, giving what runs ``grace`` seconds to unwind:
+        a turn to record where it was and say so."""
         self._stopped = reason
         self.stop()
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._quiet.wait(), grace)
         self.driver.cancel()
+        self._stop_waiting()
         self._stop_typing()
         self.agent.close()
+
+    def _submit(self, text: str) -> None:
+        self._refresh()
+        self.driver.submit(text)
 
     def _refresh(self) -> None:
         if time.monotonic() - self._last_turn < REFRESH_IDLE:
@@ -99,6 +117,50 @@ class Conversation:
         except Exception as exc:  # noqa: BLE001 — the old prompt still works
             log.warning("%s: could not refresh the prompt: %s", self.key, exc)
 
+    # ---- compacting an idle chat --------------------------------------------
+
+    async def _compact_when_idle(self, seconds: float) -> None:
+        """Compact a long context once its last turn is ``seconds`` ago, while
+        the provider still has it cached to summarize from.
+
+        Started at the end of a turn and ended by the next. The time counts
+        from the turn whatever is noted meanwhile, since a note sends nothing
+        and so keeps no cache warm. A chat found at work is left alone, not
+        waited for: its agents' reports start a turn, which starts this again.
+        """
+        await asyncio.sleep(seconds)
+        jobs = self.agent.jobs
+        # A notice still waiting would start a turn after the compaction.
+        if jobs.notices or any(job.running for job in jobs.values()):
+            return
+        if await self.agent.count_context_tokens() > self._compact_tokens:
+            self._compacting = self.driver.compact()
+
+    def _stop_waiting(self) -> None:
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
+
+    async def _on_compaction(self, event: CompactionStarted | CompactionOver) -> None:
+        """Nothing here is shown to the user, a failure included."""
+        if isinstance(event, CompactionStarted):
+            self._quiet.clear()
+            if self._queue:
+                # Came before there was anything to interrupt. This runs inside
+                # the compaction, which is cancelled where it next yields.
+                self.driver.interrupt()
+                await asyncio.sleep(0)
+            return
+        self._compacting = False
+        self._quiet.set()
+        if event.compacted is not None:
+            log.info("%s: compacted while idle, %d tokens to about %d", self.key,
+                     event.compacted.tokens_before, event.compacted.tokens_after)
+        elif event.result.outcome is Outcome.FAILED:
+            log.warning("%s: could not compact while idle: %s", self.key, event.result.error)
+        if queued := self._take_queued():
+            self._submit("\n\n".join(queued))
+
     # ---- the driver's hooks -------------------------------------------------
 
     def _take_queued(self) -> list[str]:
@@ -106,13 +168,20 @@ class Conversation:
         return queued
 
     async def _on_event(self, event: object) -> None:
+        if isinstance(event, (CompactionStarted, CompactionOver)):
+            await self._on_compaction(event)
+            return
         if not isinstance(event, TurnOver):
             if self._quiet.is_set():
                 self._quiet.clear()
+                self._stop_waiting()
                 self._typing = asyncio.create_task(self._show_typing())
             await self._relay.handle(event)
             return
         self._last_turn = time.monotonic()
+        self._stop_waiting()
+        if self._compact_idle is not None:
+            self._idle = asyncio.create_task(self._compact_when_idle(self._compact_idle))
         self._stop_typing()
         result = event.result
         queued = self._take_queued()
