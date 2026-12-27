@@ -111,6 +111,11 @@ class ChatTest(ServeCase):
         await self.quiet()
         self.assertNotIn("new fact", agent.system_prompt)
         with patch.object(conversation_module, "REFRESH_IDLE", 0):
+            await self.say("the cache may still be warm")
+            await until(lambda: len(self.sent) == 3)
+            await self.quiet()
+            self.assertNotIn("new fact", agent.system_prompt)
+            agent.config.compaction_cache_lifetime = 0
             await self.say("later")
         self.assertIn("new fact", agent.system_prompt)
 

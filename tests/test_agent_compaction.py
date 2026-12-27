@@ -205,6 +205,24 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.kept_messages, agent.history[1:])
         self.assertEqual(agent.session.messages(), agent.history)
 
+    async def test_a_recap_is_the_turns_own_request_too(self) -> None:
+        agent = await self._agent(thinking="high")
+        self.replies = [{"content": "all done"}]
+        self.assertEqual(await agent.recap(), "all done")
+
+        _, turn, recap = self.sent
+        self.assertEqual(recap["messages"][:len(turn["messages"])], turn["messages"])
+        for key in ("tools", "reasoning_effort", "prompt_cache_key"):
+            self.assertEqual(recap[key], turn[key])
+
+    async def test_a_refreshed_prompt_has_nothing_cached_until_it_is_answered(self) -> None:
+        agent = await self._agent()
+        (self.cwd / "MEMORY.md").write_text("new fact", encoding="utf-8")
+        self.assertTrue(agent.refresh_prompt())
+        self.assertFalse(agent._prefix_cached(agent._model()))
+        [event async for event in agent.run("third")]
+        self.assertTrue(agent._prefix_cached(agent._model()))
+
     async def test_without_a_warm_cache_it_is_only_sent_serialized(self) -> None:
         self.cached = 0
         agent = await self._agent()

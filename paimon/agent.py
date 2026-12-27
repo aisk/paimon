@@ -55,8 +55,9 @@ from .events import (
     parse_args,
 )
 from .jobs import Jobs
-from .llm import (NoModelError, ask_once, build_model, models_for, request_once,
-                  request_settings, signed_in_plans, split_model_string, takes_thinking)
+from .llm import (NoModelError, build_model, models_for, request_once,
+                  request_settings, response_text, signed_in_plans, split_model_string,
+                  takes_thinking)
 from .images import has_images, images_of, takes_images, with_images, without_images
 from .mentions import expand_mentions
 from .prompt import build_system_prompt
@@ -86,8 +87,6 @@ from .tools.shell import user_shell
 
 # Transient compaction failures tolerated in one turn before it is left off.
 _MAX_COMPACTION_FAILURES = 3
-
-_RECAP_MAX_TOKENS = 2_048
 
 # How many read-only calls of one response run at once. A grep is a process
 # of its own and a web search a connection, so a model asking for fifty is
@@ -562,6 +561,8 @@ class Agent:
         self.system_prompt = prompt
         # Its token count was measured with the old prompt in front.
         self._usage_anchor = None
+        # And nothing asked for with it is cached (see _prefix_cached).
+        self._answered_settings = {}
         return True
 
     def close(self) -> None:
@@ -831,15 +832,12 @@ class Agent:
         compaction swaps the history in one synchronous step, so a recap sees
         the history either before a compaction or after it, never half way.
 
-        The request opens exactly like a turn's (same prompt, tools and
-        history), so a provider that caches prefixes has this one cached.
+        The length is asked for in the question rather than capped: a cap would
+        cover the thinking too, and could leave nothing of the answer.
         """
         model = self._model()
         question = ModelRequest(parts=[UserPromptPart(content=RECAP_PROMPT)])
-        answer = await ask_once(model, [*self._context(model), question],
-                                max_tokens=_RECAP_MAX_TOKENS, tools=self._tool_definitions,
-                                cache_key=self.session.id)
-        return answer.strip()
+        return response_text(await self._ask_after(model, self.history, question)).strip()
 
     # ---- Commands the user runs themselves ---------------------------------
 

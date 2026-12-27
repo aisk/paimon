@@ -21,7 +21,7 @@ from pydantic_ai.tools import ToolDefinition
 
 from paimon import antigravity, oauth, retry
 from paimon.config import read_provider, update_provider
-from paimon.llm import ask_once, build_model, request_settings
+from paimon.llm import ask_once, build_model, request_once, request_settings, response_text
 
 _SIGNATURE = base64.b64encode(b"\xff\xfesigned").decode()
 _TOOL = ToolDefinition(name="read", description="Read a file", parameters_json_schema={
@@ -72,8 +72,8 @@ class RequestShapeTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_request_goes_out_in_the_cloud_code_assist_envelope(self) -> None:
         model = _model("gemini-3.8-flash-high", self._answering(_chunk({"text": "hello"}, finish=True)))
         messages = [ModelRequest(parts=[SystemPromptPart(content="be brief"), UserPromptPart(content="hi")])]
-        self.assertEqual(await ask_once(model, messages, max_tokens=64, tools=[_TOOL], cache_key="session-1"),
-                         "hello")
+        answer = await request_once(model, messages, request_settings(model, "session-1"), [_TOOL])
+        self.assertEqual(response_text(answer), "hello")
 
         request = self.requests[0]
         self.assertEqual(str(request.url),
@@ -132,7 +132,7 @@ class RequestShapeTest(unittest.IsolatedAsyncioTestCase):
         model = _model("gemini-3.8-flash-low", self._answering(_chunk({"text": "ok"}, finish=True)))
         messages = [ModelRequest(parts=[UserPromptPart(content="hi")])]
         for key in ("session-1", "session-1", "session-2"):
-            await ask_once(model, messages, max_tokens=8, cache_key=key)
+            await request_once(model, messages, request_settings(model, key))
         first, second, other = (json.loads(request.content)["requestId"].split("/")[1]
                                 for request in self.requests)
         self.assertEqual(first, second)

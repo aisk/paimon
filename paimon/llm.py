@@ -343,11 +343,11 @@ async def request_once(model: Model, messages: list[ModelMessage], settings: dic
 
 
 async def ask_once(model: Model, messages: list[ModelMessage], *, max_tokens: int,
-                   tools: Sequence = (), cache_key: str | None = None) -> str:
-    """A request_once answered as plain text. A reply holding only tool calls
-    comes back as the empty string."""
+                   tools: Sequence = ()) -> str:
+    """A request_once that belongs to no conversation, answered as plain text.
+    A reply holding only tool calls comes back as the empty string."""
     response = await request_once(
-        model, messages, {"max_tokens": max_tokens, **request_settings(model, cache_key)}, tools)
+        model, messages, {"max_tokens": max_tokens, **request_settings(model)}, tools)
     return response_text(response)
 
 

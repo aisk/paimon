@@ -20,7 +20,7 @@ from pydantic_ai.models import override_allow_model_requests
 
 from paimon import chatgpt
 from paimon.config import Config, ConfigError, config_path, read_provider, update_provider
-from paimon.llm import ask_once, build_model
+from paimon.llm import build_model, request_once, request_settings, response_text
 
 
 def _store(**fields) -> None:
@@ -77,7 +77,7 @@ class RequestShapeTest(unittest.IsolatedAsyncioTestCase):
             model = build_model("chatgpt:gpt-5.5")
         messages = [ModelRequest(parts=[SystemPromptPart(content="be brief"), UserPromptPart(content="hi")])]
         with override_allow_model_requests(True):
-            answer = await ask_once(model, messages, max_tokens=64, cache_key="session-1")
+            answer = response_text(await request_once(model, messages, request_settings(model, "session-1")))
 
         self.assertEqual(answer, "hello")
         request = requests[0]

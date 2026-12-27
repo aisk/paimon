@@ -18,8 +18,9 @@ log = logging.getLogger(__name__)
 # How long a question waits for its answer.
 ANSWER_TIMEOUT = 600.0
 
-# The prompt is refreshed when a message comes after this long a silence. By
-# then the provider's prompt cache is cold, so a changed prompt costs nothing.
+# The prompt is refreshed when a message comes after this long a silence, or
+# after compaction.cache_lifetime if that is longer. By then the provider's
+# prompt cache is cold, so a changed prompt costs nothing.
 REFRESH_IDLE = 600.0
 
 # A chat shows "typing" for about five seconds each time.
@@ -110,7 +111,8 @@ class Conversation:
         self.driver.submit(text)
 
     def _refresh(self) -> None:
-        if time.monotonic() - self._last_turn < REFRESH_IDLE:
+        idle = max(REFRESH_IDLE, self.agent.config.compaction_cache_lifetime)
+        if time.monotonic() - self._last_turn < idle:
             return
         try:
             self.agent.refresh_prompt()

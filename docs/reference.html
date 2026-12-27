@@ -263,7 +263,7 @@
               <tr><td><code>intro</code></td><td><code>null</code></td><td>What the system prompt opens with, in place of "You are Paimon, a concise coding assistant…". By hand.</td></tr>
               <tr><td><code>skills</code></td><td><code>[]</code></td><td>More skill files or directories. By hand.</td></tr>
               <tr><td><code>recap_enabled</code></td><td><code>true</code></td><td>Offer a recap when you come back to an idle pane.</td></tr>
-              <tr><td><code>recap_idle_seconds</code></td><td><code>300</code></td><td>How long a pane sits idle before the recap. By hand.</td></tr>
+              <tr><td><code>recap_idle_seconds</code></td><td><code>240</code></td><td>How long a pane sits idle before the recap. Past <code>compaction.cache_lifetime</code> it costs more. By hand.</td></tr>
               <tr><td><code>compaction.enabled</code></td><td><code>true</code></td><td>Summarize the conversation in place near the context limit.</td></tr>
               <tr><td><code>compaction.reserve_tokens</code></td><td><code>16384</code></td><td>Compact once fewer than this many tokens of the window are left.</td></tr>
               <tr><td><code>compaction.keep_recent_tokens</code></td><td><code>20000</code></td><td>About how much of the recent conversation is kept as it is.</td></tr>
