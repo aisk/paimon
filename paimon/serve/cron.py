@@ -248,7 +248,13 @@ class CronSource:
                     continue
                 due = job.next_run
                 self.store.begin(job, now)
-                await hub.emit(self._event(hub, job, due, now))
+                try:
+                    event = self._event(hub, job, due, now)
+                except ValueError as exc:  # its target is nowhere this process can send
+                    log.error("job %s: could not run: %s", job.id, exc)
+                    self.store.finish(job, "failed", now)
+                    continue
+                await hub.emit(event)
             self.store.changed.clear()
             waits = [(job.next_run - self._clock()).total_seconds()
                      for job in self.store.jobs.values() if job.next_run is not None]

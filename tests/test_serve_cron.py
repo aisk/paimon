@@ -195,6 +195,16 @@ class SchedulerTest(ServeCase):
             await until(lambda: job.last_status == "failed" and self.sent)
         self.assertIn("boom", self.sent[0])
 
+    async def test_a_job_with_nowhere_to_report_fails_and_holds_up_nothing(self) -> None:
+        lost = self.store.add("lost", "go", {"kind": "every", "seconds": 60}, "gone:1", True, self.now)
+        job = self.add()
+        with self.assertLogs("paimon.serve", "ERROR"):
+            self.advance(60)
+            await until(lambda: job.last_status == "success")
+        self.assertEqual((lost.last_status, lost.running_since), ("failed", None))
+        self.assertGreater(lost.next_run, self.now)
+        self.assertFalse(self.serving.done())
+
     async def test_a_run_that_takes_too_long_is_stopped(self) -> None:
         self.serving.cancel()
         self.begin(cron_timeout=0.05)
