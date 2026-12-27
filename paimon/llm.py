@@ -310,13 +310,20 @@ def request_settings(model: Model, cache_key: str | None = None,
     ``cache_key`` names the conversation the request belongs to. OpenAI
     spreads requests over machines that each keep their own prompt cache, and
     without a key to route by, a request often lands where its prefix was
-    never seen and is billed in full.
+    never seen and is billed in full. Anthropic caches only what a request
+    marks, and charges extra to write it, so a request that belongs to no
+    conversation marks nothing.
     """
     settings: dict = {"extra_headers": {"User-Agent": user_agent()}}
     if thinking and takes_thinking(model):
         settings["thinking"] = False if thinking == "off" else thinking
     if cache_key and model.system == "openai":
         settings["openai_prompt_cache_key"] = cache_key
+    elif cache_key and model.system == "anthropic":
+        # Marked block by block rather than with the one top-level field,
+        # which endpoints that only speak Anthropic's format may not know.
+        settings.update(anthropic_cache_tool_definitions=True,
+                        anthropic_cache_instructions=True, anthropic_cache_messages=True)
     elif cache_key and (setting := getattr(model, "session_setting", None)):
         settings[setting] = cache_key
     return settings

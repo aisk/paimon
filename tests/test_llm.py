@@ -1,10 +1,12 @@
+import json
 import os
 import unittest
 from unittest.mock import patch
 
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models import ModelRequestParameters
 
-from paimon.llm import (build_model, is_provider_available, request_settings, split_model_string,
+from paimon.llm import (build_model, is_provider_available, request_once, request_settings, split_model_string,
                         takes_thinking)
 
 
@@ -129,6 +131,41 @@ class ThinkingTest(unittest.TestCase):
             _, parameters = model.prepare_request(
                 request_settings(model, thinking="low"), ModelRequestParameters())
         self.assertEqual(parameters.thinking, "low")
+
+
+class AnthropicCacheTest(unittest.IsolatedAsyncioTestCase):
+    async def _body(self, cache_key: str | None) -> dict:
+        import httpx2
+        from anthropic import AsyncAnthropic
+        from pydantic_ai.messages import ModelRequest, SystemPromptPart, UserPromptPart
+        from pydantic_ai.models import override_allow_model_requests
+        from pydantic_ai.models.anthropic import AnthropicModel
+        from pydantic_ai.providers.anthropic import AnthropicProvider
+        from pydantic_ai.tools import ToolDefinition
+
+        sent = []
+
+        def handle(request):
+            sent.append(json.loads(request.content))
+            return httpx2.Response(400, json={"error": {"message": "seen enough"}})
+
+        client = AsyncAnthropic(api_key="k", max_retries=0, http_client=httpx2.AsyncClient(
+            transport=httpx2.MockTransport(handle)))
+        model = AnthropicModel("claude-opus-4-6", provider=AnthropicProvider(anthropic_client=client))
+        with override_allow_model_requests(True), self.assertRaises(ModelHTTPError):
+            await request_once(
+                model, [ModelRequest(parts=[SystemPromptPart("system"), UserPromptPart("hi")])],
+                request_settings(model, cache_key), [ToolDefinition(name="shell")])
+        return sent[0]
+
+    async def test_a_conversation_is_marked_for_the_cache(self) -> None:
+        body = await self._body("session-1")
+        for block in (body["tools"][-1], body["system"][-1], body["messages"][-1]["content"][-1]):
+            self.assertEqual(block["cache_control"]["type"], "ephemeral")
+        self.assertNotIn("cache_control", body)
+
+    async def test_a_request_of_its_own_pays_for_no_cache_write(self) -> None:
+        self.assertNotIn("cache_control", json.dumps(await self._body(None)))
 
 
 class ProviderAvailabilityTest(unittest.TestCase):
