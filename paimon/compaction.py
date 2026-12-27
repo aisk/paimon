@@ -37,7 +37,9 @@ class CompactionError(PaimonError):
     """A checkpoint could not be made. The context is left as it was."""
 
 
-_TOOL_RESULT_LIMIT = 2_000
+# Characters kept of a tool result, and of each text among a call's arguments,
+# where the summary is asked for over the conversation as text.
+_TOOL_TEXT_LIMIT = 2_000
 
 # Room a summary request leaves in the window for the answer, thinking
 # included. Not sent as a cap: a thinking model would spend it before the first
@@ -180,9 +182,37 @@ def find_cut_index(messages: list[ModelMessage], keep_recent_tokens: int) -> int
     return 0
 
 
+def _clip(text: str) -> str:
+    if len(text) <= _TOOL_TEXT_LIMIT:
+        return text
+    return f"{text[:_TOOL_TEXT_LIMIT]}\n[{len(text) - _TOOL_TEXT_LIMIT} more characters left out of this summary request]"
+
+
+def _clip_args(args: object) -> object:
+    """A call's arguments with each long text in them cut: a file's content
+    goes, the path beside it stays."""
+    if isinstance(args, str):
+        return _clip(args)
+    if isinstance(args, dict):
+        return {key: _clip_args(value) for key, value in args.items()}
+    if isinstance(args, list):
+        return [_clip_args(value) for value in args]
+    return args
+
+
+def _call_args(args: object) -> object:
+    """The arguments as the model gave them, parsed where they are JSON."""
+    if isinstance(args, str):
+        try:
+            return json.loads(args)
+        except json.JSONDecodeError:
+            pass
+    return args
+
+
 def _serialize_messages(messages: list[ModelMessage]) -> str:
     """Message-per-line JSON for the summary prompt, with reasoning dropped and
-    tool results truncated."""
+    long tool arguments and results cut."""
     serialized: list[str] = []
     for message in messages:
         if isinstance(message, ModelResponse):
@@ -199,8 +229,10 @@ def _serialize_messages(messages: list[ModelMessage]) -> str:
         for part in raw.get("parts") or []:
             part.pop("metadata", None)
             content = part["content"] = replace_images(part.get("content"), "[image]")
-            if part.get("part_kind") == "tool-return" and isinstance(content, str) and len(content) > _TOOL_RESULT_LIMIT:
-                part["content"] = content[:_TOOL_RESULT_LIMIT] + "\n[tool result truncated for summary]"
+            if part.get("part_kind") == "tool-return" and isinstance(content, str):
+                part["content"] = _clip(content)
+            elif part.get("part_kind") == "tool-call":
+                part["args"] = _clip_args(_call_args(part.get("args")))
         serialized.append(json.dumps(raw, ensure_ascii=False))
     return "\n".join(serialized)
 
@@ -287,7 +319,7 @@ async def compact(
     old prefix, which the provider has cached from the turns before. Where
     that does not fit or gets no summary, or ``ask`` is None because nothing
     is cached, the prefix is serialized into a request of its own: smaller,
-    since long tool results are cut, and bounded by ``window`` (see
+    since long tool arguments and results are cut, and bounded by ``window`` (see
     ``_bounded``; when None a conservative default applies).
 
     Finding the cut, measuring and serializing the prefix walk the whole

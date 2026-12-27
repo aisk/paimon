@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import tempfile
 import threading
 import unittest
@@ -247,6 +248,29 @@ class SessionCompactionTest(unittest.TestCase):
             self.assertTrue(any("old" in text for text in stored_texts))
             self.assertEqual([record.get("type") for record in records].count("compaction"), 1)
 
+
+
+class SerializedToolTest(unittest.TestCase):
+    def _serialize(self, args: object, result: str = "ok") -> str:
+        return compaction._serialize_messages([
+            ModelResponse(parts=[ToolCallPart(tool_name="edit", args=args, tool_call_id="c1")]),
+            ModelRequest(parts=[ToolReturnPart(tool_name="edit", content=result, tool_call_id="c1")]),
+        ])
+
+    def test_long_texts_are_cut_and_what_names_the_work_stays(self) -> None:
+        args = {"path": "src/parser.py", "edits": [{"new": "n" * 20_000, "line": 7}]}
+        for given in (args, json.dumps(args)):
+            with self.subTest(kind=type(given).__name__):
+                serialized = self._serialize(given, "r" * 20_000)
+                self.assertLess(len(serialized), 6_000)
+                self.assertIn("src/parser.py", serialized)
+                self.assertIn('"line": 7', serialized)
+                self.assertEqual(serialized.count("18000 more characters"), 2)
+
+    def test_arguments_that_are_no_json_are_cut_as_text(self) -> None:
+        serialized = self._serialize('{"path": "a.py", ' + "x" * 20_000)
+        self.assertLess(len(serialized), 4_000)
+        self.assertIn("a.py", serialized)
 
 
 class JobNoticeSummaryTest(unittest.TestCase):
