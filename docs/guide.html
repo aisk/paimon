@@ -328,11 +328,18 @@ RestartPreventExitStatus=2
 WantedBy=default.target</code></pre>
         <h3 id="memory">Memory</h3>
         <p>
-          A <code>MEMORY.md</code> in the working directory is loaded into the system prompt, and
-          the agent keeps it up to date. It is meant as a short index, with the details in files
-          under <code>memory/</code>; only its first 8,000 characters are loaded.
-          <code>paimon serve</code> creates one when there is none. The terminal UI loads it too
-          but never creates it, so a project without the file is not affected.
+          Paimon loads two <code>MEMORY.md</code> files into the system prompt and the agent keeps
+          them up to date: <code>~/.config/paimon/MEMORY.md</code>, for what it should know about you
+          in every directory, and the one in the working directory, for what holds only there. Each
+          is meant as a short index, with the details in files under <code>memory/</code> next to
+          it; only its first 8,000 characters are loaded.
+        </p>
+        <p>
+          The agent creates yours when there is something to put in it. <code>paimon serve</code>
+          creates the directory's when there is none; elsewhere the agent only does so when you ask
+          it to remember something about the project. Yours can be read in every mode and is
+          updated without a review in <code>auto</code> mode, though it is outside the working
+          directory.
         </p>
       </section>
 

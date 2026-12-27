@@ -8,7 +8,7 @@ from unittest.mock import patch
 from paimon import config as config_module
 from paimon.agent import Agent, AgentBusyError
 from paimon.config import Config
-from paimon.prompt import MEMORY_MAX_CHARS, build_system_prompt
+from paimon.prompt import MEMORY_MAX_CHARS, build_system_prompt, user_memory_path
 from paimon.session import job_message, job_text
 from paimon.tools.registry import REGISTRY
 
@@ -46,15 +46,44 @@ class IntroTest(PromptCase):
 
 
 class MemoryTest(PromptCase):
-    def test_no_memory_file_leaves_the_prompt_alone(self) -> None:
-        self.assertNotIn("MEMORY.md", build_system_prompt(self.cwd))
+    def write_user_memory(self, text: str) -> Path:
+        path = user_memory_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_without_files_only_an_agent_that_can_write_hears_of_memory(self) -> None:
+        self.assertNotIn("MEMORY.md", build_system_prompt(self.cwd, tool_names={"read_file"}))
+        prompt = build_system_prompt(self.cwd)
+        self.assertNotIn("<memory", prompt)
+        self.assertIn(f"{user_memory_path()}: the user's memory", prompt)
+        self.assertIn("does not exist yet", prompt)
+        self.assertIn("This directory keeps no memory of its own", prompt)
+        self.assertFalse(user_memory_path().exists())
 
     def test_the_memory_file_is_loaded_and_its_upkeep_asked_of_who_can_edit(self) -> None:
         (self.cwd / "MEMORY.md").write_text("- likes tea", encoding="utf-8")
         prompt = build_system_prompt(self.cwd)
         self.assertIn("\n- likes tea\n</memory>", prompt)
         self.assertIn("long-term memory", prompt)
-        self.assertNotIn("long-term memory", build_system_prompt(self.cwd, tool_names={"read_file"}))
+        self.assertNotIn("keeps no memory of its own", prompt)
+        reader = build_system_prompt(self.cwd, tool_names={"read_file"})
+        self.assertIn("likes tea", reader)
+        self.assertIn("not current truth", reader)
+        self.assertNotIn("long-term memory", reader)
+
+    def test_the_users_memory_comes_before_the_directorys(self) -> None:
+        self.write_user_memory("- answers in French")
+        (self.cwd / "MEMORY.md").write_text("- deploys on Friday", encoding="utf-8")
+        prompt = build_system_prompt(self.cwd)
+        self.assertLess(prompt.index("answers in French"), prompt.index("deploys on Friday"))
+        self.assertNotIn("does not exist yet", prompt)
+
+    def test_the_users_memory_is_loaded_once_in_its_own_directory(self) -> None:
+        path = self.write_user_memory("- answers in French")
+        prompt = build_system_prompt(path.parent)
+        self.assertEqual(prompt.count("answers in French"), 1)
+        self.assertNotIn("keeps no memory of its own", prompt)
 
     def test_only_the_head_of_a_long_one_is_loaded(self) -> None:
         (self.cwd / "MEMORY.md").write_text("a" * MEMORY_MAX_CHARS + "TAIL", encoding="utf-8")

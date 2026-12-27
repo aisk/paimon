@@ -6,6 +6,7 @@ import os
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from ..prompt import MEMORY_DIR, user_memory_path
 from .base import Caller, ConfirmFn
 from .files import _inside, _real, _resolve
 from .registry import REGISTRY, execute_tool
@@ -40,8 +41,8 @@ async def confirm_for(confirm: ConfirmFn, origin: str, name: str, args: dict) ->
         _ORIGIN.reset(token)
 
 # Permission modes: read (reads inside cwd, everything else refused), auto
-# (writes inside cwd too, and a reviewer model decides the rest), yolo (no
-# check at all). In read and auto modes, shell commands recognized by
+# (writes inside cwd and to the user's memory too, and a reviewer model decides
+# the rest), yolo (no check at all). In read and auto modes, shell commands recognized by
 # safe_command() run as well unless the safe_commands toggle is off.
 MODES = ("read", "auto", "yolo")
 
@@ -698,10 +699,26 @@ def gate(name: str, args: dict, caller: Caller) -> str:
         # blanket allowance would let one agent read another one's command
         # output — a different project's, or last week's — unchecked.
         own_output = ctx is not None and _real(resolved) in ctx.shell_outputs
-        return "allow" if inside or own_output else held
-    if tool.access == "write" and mode == "auto" and inside and not _in_git_dir(resolved, cwd):
-        return "allow"
+        return "allow" if inside or own_output or _in_user_memory(resolved) else held
+    if tool.access == "write" and mode == "auto":
+        if inside and not _in_git_dir(resolved, cwd):
+            return "allow"
+        if _in_user_memory(resolved) and resolved.resolve().suffix == ".md":
+            return "allow"
     return held
+
+
+def _in_user_memory(path: Path) -> bool:
+    """Whether ``path`` is the user's MEMORY.md or in the memory/ next to it.
+
+    The agent is asked to keep these from any directory. Nothing else beside
+    them is covered: config.json there holds the keys and the mode. Compared
+    with symlinks resolved, so a link under memory/ leads nowhere new.
+    """
+    real, index = _real(path), user_memory_path()
+    if real is None:
+        return False
+    return real == _real(index) or _inside(real, index.parent / MEMORY_DIR)
 
 
 def _in_git_dir(path: Path, cwd: Path) -> bool:

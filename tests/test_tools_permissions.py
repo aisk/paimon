@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from paimon.prompt import user_memory_path
 from paimon.tools.base import Caller, ToolContext
 from paimon.tools.files import _glob, _inside
 from paimon.tools.permissions import _GIT_LOCATION_ENV, MODES, gate, safe_command
@@ -40,6 +41,25 @@ class GateTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(gate("read_file", {"path": "../x"}, self.caller(mode)), held)
             self.assertEqual(gate("glob", {"pattern": "*.py"}, self.caller(mode)), "allow")
             self.assertEqual(gate("glob", {"pattern": "*", "path": "/tmp"}, self.caller(mode)), held)
+
+    def test_the_users_memory_is_open_and_nothing_beside_it_is(self) -> None:
+        index = user_memory_path()
+        root = index.parent
+        (root / "memory").mkdir(parents=True)
+        (root / "config.json").write_text("{}")
+        (root / "memory" / "link.md").symlink_to(root / "config.json")
+        for path in (index, root / "memory" / "people.md"):
+            for mode, write in (("read", "deny"), ("auto", "allow")):
+                self.assertEqual(gate("read_file", {"path": str(path)}, self.caller(mode)), "allow")
+                self.assertEqual(gate("write_file", {"path": str(path)}, self.caller(mode)), write)
+                self.assertEqual(gate("edit_file", {"path": str(path)}, self.caller(mode)), write)
+        self.assertEqual(gate("glob", {"pattern": "*", "path": str(root / "memory")},
+                              self.caller("read")), "allow")
+        for name in ("config.json", "memory/link.md", "memory/../config.json", "skills/x/SKILL.md"):
+            for tool in ("read_file", "write_file"):
+                self.assertEqual(gate(tool, {"path": str(root / name)}, self.caller("auto")), "review")
+        self.assertEqual(gate("write_file", {"path": str(root / "memory" / "run.sh")},
+                              self.caller("auto")), "review")
 
     def test_only_the_agents_own_overflow_files_are_read_freely(self) -> None:
         """A command's own overflow file is readable back; nothing else moves.
