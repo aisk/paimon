@@ -194,6 +194,10 @@ class SchedulerTest(ServeCase):
             await until(lambda: job.last_status == "failed" and self.sent)
         self.assertIn("boom", self.sent[0])
 
+        await self.say("why?")
+        await until(lambda: len(self.sent) == 2)
+        self.assertIn("boom", self.model.user_texts()[0], "the chat knows of the failure")
+
     async def test_a_job_with_nowhere_to_report_fails_and_holds_up_nothing(self) -> None:
         lost = self.store.add("lost", "go", {"kind": "every", "seconds": 60}, "gone:1", True, self.now)
         job = self.add()

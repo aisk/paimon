@@ -340,8 +340,9 @@ WantedBy=default.target</code></pre>
           creates the directory's when there is none; elsewhere the agent only does so when you ask
           it to remember something about the project. Yours can be read in every mode and is
           updated without a review in <code>auto</code> mode, though it is outside the working
-          directory. Scheduled runs of <code>paimon serve</code> are the exception: nobody watches
-          them, so there the reviewer decides.
+          directory. Scheduled runs of <code>paimon serve</code> read both files but are not asked to
+          keep them. What they send, and that one failed, is known to the chat they report to, which
+          can remember it. Should one change yours all the same, the reviewer decides.
         </p>
       </section>
 

@@ -205,14 +205,16 @@ def _memory_block(path: Path, scope: str) -> str:
     return f'\n\n<memory scope="{scope}" path="{path}">\n{content}\n</memory>'
 
 
-def load_memory(cwd: Path, tool_names: Collection[str] | None = None) -> str:
+def load_memory(cwd: Path, tool_names: Collection[str] | None = None, *,
+                keeps: bool = True) -> str:
     """The prompt's memory: the user's MEMORY.md, then ``cwd``'s own.
 
     Only cwd's, unlike AGENTS.md: it is what the agent wrote down while
     working here, and there has to be one file it keeps up to date. An agent
     that can write is also told how to keep them. It hears of the user's even
     before the file exists, or it would never be started; a directory opts in
-    by having one, so that no project grows a file nobody asked for.
+    by having one, so that no project grows a file nobody asked for. Without
+    ``keeps`` it only reads them.
     """
     user_path, path = user_memory_path(), cwd / MEMORY_FILE
     user = _memory_block(user_path, "user")
@@ -222,7 +224,7 @@ def load_memory(cwd: Path, tool_names: Collection[str] | None = None) -> str:
     blocks = user + project
     if blocks:
         blocks += f"\n\n{_MEMORY_USE}"
-    if tool_names is None or {"edit_file", "write_file"} <= set(tool_names):
+    if keeps and (tool_names is None or {"edit_file", "write_file"} <= set(tool_names)):
         where = [f"- {user_path}: the user's memory, loaded in every directory. Only for what the "
                  "user told you about themselves or how they want you to work anywhere."
                  + ("" if user else " It does not exist yet; create it when there is something "
@@ -238,7 +240,7 @@ def load_memory(cwd: Path, tool_names: Collection[str] | None = None) -> str:
 
 def build_system_prompt(cwd: Path, skills: Sequence[Skill] = (),
                         tool_names: Collection[str] | None = None,
-                        intro: str | None = None) -> str:
+                        intro: str | None = None, keeps_memory: bool = True) -> str:
     prompt = instructions(tool_names, intro)
 
     context_files = load_context_files(cwd)
@@ -248,7 +250,7 @@ def build_system_prompt(cwd: Path, skills: Sequence[Skill] = (),
             prompt += f'<project_instructions path="{path}">\n{content}\n</project_instructions>\n\n'
         prompt += "</project_context>"
 
-    prompt += load_memory(cwd, tool_names)
+    prompt += load_memory(cwd, tool_names, keeps=keeps_memory)
 
     skills_block = format_skills_for_prompt(skills)
     if skills_block:

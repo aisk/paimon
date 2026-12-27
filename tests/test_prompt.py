@@ -79,6 +79,16 @@ class MemoryTest(PromptCase):
         self.assertLess(prompt.index("answers in French"), prompt.index("deploys on Friday"))
         self.assertNotIn("does not exist yet", prompt)
 
+    def test_an_unattended_agent_reads_memory_but_is_not_asked_to_keep_it(self) -> None:
+        self.write_user_memory("- answers in French")
+        (self.cwd / "MEMORY.md").write_text("- deploys on Friday", encoding="utf-8")
+        for unattended in (True, False):
+            agent = self.open(unattended=unattended)
+            self.assertIn("answers in French", agent.system_prompt)
+            self.assertIn("deploys on Friday", agent.system_prompt)
+            self.assertEqual("long-term memory" in agent.system_prompt, not unattended)
+            self.assertFalse(agent.refresh_prompt(), "a refresh composes the same prompt")
+
     def test_the_users_memory_is_loaded_once_in_its_own_directory(self) -> None:
         path = self.write_user_memory("- answers in French")
         prompt = build_system_prompt(path.parent)

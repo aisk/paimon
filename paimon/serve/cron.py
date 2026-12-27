@@ -295,7 +295,9 @@ class CronSource:
             await self._tell(hub, job, "was interrupted because Paimon is stopping.")
 
     async def _tell(self, hub: "Hub", job: Job, what: str) -> None:
+        text = f'Scheduled job "{job.name}" {what}'
         try:
-            await hub.outlet(job.target).send(f'Scheduled job "{job.name}" {what}')
+            await hub.outlet(job.target).send(text)
+            hub.note(job.target, f"the user was sent this about job {job.id}:\n{text}")
         except Exception as exc:  # noqa: BLE001 — the job's own record still has it
             log.error("job %s: could not report: %s", job.id, exc)

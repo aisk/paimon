@@ -126,6 +126,12 @@
           the mode it was started in.
         </p>
         <p>
+          The user's memory, <code>MEMORY.md</code> in the config directory and the files in
+          <code>memory/</code> next to it, is the one place outside the working directory the gate
+          opens. An agent marked unattended, as a scheduled run is, reads it but has any change
+          reviewed, and its prompt does not ask it to keep a memory.
+        </p>
+        <p>
           A few tools change state the agent itself holds, such as the todo list or its running
           jobs, and are handled inside the loop. <code>run_code</code> is one of them: the model
           writes a Python script that runs in a sandbox with no filesystem or network, and whose

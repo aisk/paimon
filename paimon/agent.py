@@ -136,9 +136,10 @@ def _settled(slot: ToolReturnPart, result: ToolResult,
 
 
 def _compose_prompt(cwd: Path, skills: Sequence[Skill], tool_names: Collection[str],
-                    config: Config, appended: str | None) -> str:
+                    config: Config, appended: str | None, unattended: bool) -> str:
     """The whole system prompt of an agent, ``appended`` role included."""
-    prompt = build_system_prompt(cwd, skills, tool_names, config.intro)
+    prompt = build_system_prompt(cwd, skills, tool_names, config.intro,
+                                 keeps_memory=not unattended)
     return f"{prompt}\n\n{appended}" if appended else prompt
 
 
@@ -489,9 +490,9 @@ class Agent:
         ``parent_session_id`` marks the new session as a subagent's, which
         keeps it out of the session listings its parent shows up in. It
         applies to new sessions only and is ignored on resume, where the
-        header already says. ``unattended`` is for a run nobody watches: auto
-        mode then reviews its changes to the user's memory. Its subagents
-        inherit it.
+        header already says. ``unattended`` is for a run nobody watches: it
+        reads the memory but is not asked to keep it, and auto mode reviews
+        its changes to the user's. Its subagents inherit it.
 
         Raises ``SessionBusyError`` when the session is already open (here or
         in another process) and ``SessionIncompleteError`` when a resumed log
@@ -518,14 +519,16 @@ class Agent:
         try:
             if is_new:
                 appended = append_system_prompt.strip() if append_system_prompt else None
-                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended)
+                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended,
+                                                unattended)
                 session.append_system_prompt(system_prompt, appended=appended)
             else:
                 session.require_supported_format()
                 stored, appended = session.system_prompt_parts()
                 if stored is None:
                     raise SessionIncompleteError("Session does not contain a persisted system prompt")
-                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended)
+                system_prompt = _compose_prompt(cwd, skills, tool_names, config, appended,
+                                                unattended)
                 if system_prompt != stored:
                     session.append_system_prompt(system_prompt, appended=appended)
             return cls(session, system_prompt, cwd=cwd, confirm=confirm, ask=ask, mode=mode,
@@ -553,7 +556,7 @@ class Agent:
             self.cwd, extra_paths=self.run_options.skill_paths(self.config),
             include_defaults=not self.run_options.no_skills)
         prompt = _compose_prompt(self.cwd, skills, frozenset(self.toolset), self.config,
-                                 self._appended)
+                                 self._appended, self.unattended)
         self.skills, self.skill_diagnostics = list(skills), list(diagnostics)
         if prompt == self.system_prompt:
             return False
