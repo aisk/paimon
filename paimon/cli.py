@@ -1,4 +1,9 @@
-"""Command-line entry point: argument parsing and launch modes."""
+"""Command-line entry point: argument parsing and launch modes.
+
+The agent, the UI and what they are built on take over a second to import, so
+each launch mode imports its own once it is known to be the one that runs.
+Nothing imported at the top here may bring in pydantic-ai or Textual.
+"""
 
 import argparse
 import shlex
@@ -6,18 +11,11 @@ import sys
 from pathlib import Path
 
 from . import commands
-from . import headless as headless_mode
 from . import herdr, progstatus
 from . import telemetry
-from . import textual_debug
-from .agent import Agent
-from .app import PaimonApp
-from .config import THINKING_LEVELS, Config, RunOptions
+from .config import MODES, THINKING_LEVELS, Config, RunOptions
 from .errors import PaimonError
-from .llm import split_model_string
 from .session import SessionError, resume_hint
-from .tools.permissions import MODES
-from .tools.registry import REGISTRY
 
 
 def _check_flag_combinations(parser: argparse.ArgumentParser, args: argparse.Namespace,
@@ -127,6 +125,8 @@ def main() -> None:
         config = Config.load()
     except PaimonError as exc:
         if args.output_format != "text":
+            from . import headless as headless_mode
+
             # Machine formats promise init/result lines even for this failure.
             sys.exit(headless_mode.fail(str(exc), args.output_format))
         print(f"paimon: {exc}", file=sys.stderr)
@@ -135,6 +135,8 @@ def main() -> None:
                              no_code_mode=args.no_code_mode, skills=tuple(args.skills),
                              no_skills=args.no_skills, thinking=args.thinking)
     if args.model is not None:
+        from .llm import split_model_string
+
         try:
             split_model_string(args.model)
         except ValueError as exc:
@@ -168,6 +170,8 @@ def main() -> None:
     piped_stdin = not args.tui and not sys.stdin.isatty()
     headless = args.prompt is not None or piped_stdin
     _check_flag_combinations(parser, args, headless)
+    if headless:
+        from . import headless as headless_mode
 
     try:
         if args.continue_latest:
@@ -192,11 +196,19 @@ def main() -> None:
             max_tool_calls=args.max_tool_calls, append_system_prompt=args.append_system_prompt,
         ))
 
+    from .agent import Agent
+    from .app import PaimonApp
+
     # The --tui relaunch under --web was already counted by the server.
     if not args.tui:
         telemetry.record_launch("tui", model=args.model or config.model)
-    debug_bridge = textual_debug.TextualDebugBridge() if args.textual_debug else None
-    toolset = {**REGISTRY, **debug_bridge.toolset()} if debug_bridge is not None else None
+    debug_bridge = toolset = None
+    if args.textual_debug:
+        from .textual_debug import TextualDebugBridge
+        from .tools.registry import REGISTRY
+
+        debug_bridge = TextualDebugBridge()
+        toolset = {**REGISTRY, **debug_bridge.toolset()}
     try:
         # --model is the first agent's own; the app hands it on to the
         # conversations opened after it, until a model is picked in the app.

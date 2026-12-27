@@ -3,6 +3,8 @@ import contextlib
 import dataclasses
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -151,8 +153,8 @@ class TextualDebugCliTest(CliTestCase):
 
         for argv, enabled in (([], False), (["--textual-debug"], True)):
             with patch("sys.argv", ["paimon", *argv]), \
-                    patch("paimon.cli.Agent.open", return_value=agent) as opened, \
-                    patch("paimon.cli.PaimonApp", FakeApp):
+                    patch("paimon.agent.Agent.open", return_value=agent) as opened, \
+                    patch("paimon.app.PaimonApp", FakeApp):
                 cli.main()
             toolset = opened.call_args.kwargs["toolset"]
             self.assertEqual(toolset is not None, enabled)
@@ -182,8 +184,8 @@ class TuiExitTest(CliTestCase):
                     raise RuntimeError("boom")
 
         stderr = io.StringIO()
-        with patch("sys.argv", ["paimon", *argv]), patch("paimon.cli.PaimonApp", FakeApp), \
-                patch("paimon.cli.Agent.open", return_value=agent), \
+        with patch("sys.argv", ["paimon", *argv]), patch("paimon.app.PaimonApp", FakeApp), \
+                patch("paimon.agent.Agent.open", return_value=agent), \
                 contextlib.redirect_stderr(stderr):
             if crash:
                 with self.assertRaises(RuntimeError):
@@ -588,3 +590,27 @@ class RunOptionsFlagsTest(unittest.TestCase):
                 options = RunOptions(**{field.name: samples[field.type]})
                 self.assertNotEqual(options, RunOptions())
                 self.assertEqual(self._launched(*options.flags())[1], options)
+
+
+class StartupImportTest(CliTestCase):
+    """What a command does not need must not slow its start down."""
+
+    def _loaded(self, *argv: str, code: str = "from paimon.cli import main; main()") -> set[str]:
+        """The heavy packages a fresh interpreter has imported once it ran ``code``."""
+        script = ("import atexit, sys\n"
+                  "atexit.register(lambda: print('LOADED', *({'pydantic_ai', 'textual'} & set(sys.modules))))\n"
+                  + code)
+        done = subprocess.run([sys.executable, "-c", script, *argv], capture_output=True, text=True,
+                              encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60, cwd=self.cwd)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("LOADED", done.stdout, done.stderr)
+        return set(done.stdout.rpartition("LOADED")[2].split())
+
+    def test_commands_that_ask_no_model_load_neither_the_agent_nor_the_ui(self) -> None:
+        self._session("abc11111-0000-0000-0000-000000000000")
+        for argv in (["--help"], ["sessions", "--json"], ["log", "abc"], ["status", "--help"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self._loaded(*argv), set())
+
+    def test_headless_does_not_load_the_ui(self) -> None:
+        self.assertEqual(self._loaded(code="import paimon.headless"), {"pydantic_ai"})

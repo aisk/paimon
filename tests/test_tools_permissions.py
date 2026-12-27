@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from paimon.config import user_memory_path
+from paimon.config import MODES, user_memory_path
 from paimon.tools.base import Caller, ToolContext
 from paimon.tools.files import _glob, _inside
-from paimon.tools.permissions import _GIT_LOCATION_ENV, MODES, gate, safe_command
+from paimon.tools.permissions import _GIT_LOCATION_ENV, gate, safe_command
 from paimon.tools.shell import _shell, shell_output_dir
 from tests.support.shell import MODELLED_SHELL, filler, modelled_shell, overflow_path
 

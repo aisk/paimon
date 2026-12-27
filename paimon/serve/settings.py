@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ..config import config_path, read_section
+from ..config import MODES, config_path, read_section
 from ..errors import PaimonError
-from ..tools.permissions import MODES
 
 TOKEN_ENV = "PAIMON_TELEGRAM_TOKEN"
 

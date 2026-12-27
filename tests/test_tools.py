@@ -11,7 +11,8 @@ from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 
 from paimon.session import job_message
 from paimon.tools.base import MAX_OUTPUT, Caller, ToolContext
-from paimon.tools.permissions import MODES, READ_DENIAL, USER_DENIAL, gate, run_tool
+from paimon.config import MODES
+from paimon.tools.permissions import READ_DENIAL, USER_DENIAL, gate, run_tool
 from paimon.tools.registry import (REGISTRY, _read_history, _search_history, execute_tool,
                                    validate_args)
 from paimon.tools.result import ToolError

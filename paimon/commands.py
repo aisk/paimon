@@ -13,6 +13,9 @@ with resolvable credentials and 1 when not;
 reason on stderr;
 ``log`` exits 0 on success and 1 when the session cannot be found.
 ``serve`` runs until it is stopped; see paimon.serve.main.
+
+paimon.llm brings in pydantic-ai, which takes about a second, so only the
+commands that look at a provider import it, and do so when they run.
 """
 
 import argparse
@@ -24,7 +27,6 @@ from pathlib import Path
 
 from .config import UNSET, Config, config_path
 from .errors import PaimonError
-from .llm import KILO_PROVIDER, LOGIN_PROVIDERS, build_model, require_provider, signed_in_plans, split_model_string
 from .logtext import render_record, settled_parts, superseded_seqs
 from .session import Session, synthetic_kind
 
@@ -67,6 +69,8 @@ def _ready_error(config: Config) -> str | None:
     key is caught here instead of mid-turn. The credential values themselves
     never appear in the message.
     """
+    from .llm import build_model
+
     api_base, api_key = config.provider_auth()
     try:
         build_model(config.model, api_base=api_base, api_key=api_key)
@@ -91,6 +95,8 @@ def status(argv: list) -> int:
     except PaimonError as exc:
         print(f"paimon: {exc}", file=sys.stderr)
         return 1
+    from .llm import KILO_PROVIDER, LOGIN_PROVIDERS, signed_in_plans
+
     configured = bool(config.model)
     error = _ready_error(config) if configured else "no model configured"
     ready = error is None
@@ -193,6 +199,8 @@ def _browser_login(provider: str) -> None:
     import importlib
     import threading
 
+    from .llm import LOGIN_PROVIDERS
+
     plan = importlib.import_module(f".{provider}", __package__)
 
     def show_url(url: str) -> None:
@@ -251,6 +259,7 @@ def login(argv: list) -> int:
                         help="sign in to a plan whose provider does not support it (antigravity) "
                              "without being asked to confirm")
     args = parser.parse_args(argv)
+    from .llm import LOGIN_PROVIDERS, require_provider, split_model_string
 
     try:
         if bool(args.provider) == bool(args.model):
@@ -324,6 +333,8 @@ def model(argv: list) -> int:
     )
     parser.add_argument("model", metavar="PROVIDER:NAME", help="model to use, e.g. 'zai:glm-4.7'")
     args = parser.parse_args(argv)
+    from .llm import require_provider, split_model_string
+
     try:
         require_provider(split_model_string(args.model)[0])
         Config.load().save(model=args.model)

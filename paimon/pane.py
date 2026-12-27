@@ -22,6 +22,7 @@ from textual.worker import get_current_worker
 
 from . import lockfile
 from .agent import Agent
+from .config import MODES
 from .events import (
     JobNotice,
     CompactionNotice,
@@ -39,7 +40,7 @@ from .events import (
     replay_events,
 )
 from .jobs import Job
-from .tools.permissions import MODES, confirm_origin
+from .tools.permissions import confirm_origin
 from .turns import CompactionOver, CompactionStarted, Outcome, Result, TurnDriver, TurnOver
 from .login import PickerScreen
 from .session import Session, SessionError

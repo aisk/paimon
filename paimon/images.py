@@ -4,23 +4,22 @@ A message that carries an image has a list for its content, the text first
 and the images after it. Everything that wants only the words (a replay, the
 reviewer, a summary, the token estimate) goes through here, so none of it
 meets the bytes.
+
+``content_text`` also reads raw log records for commands that must start
+quickly, so pydantic-ai is imported only where a message is built or taken
+apart.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from typing import Sequence
-
-from pydantic_ai.messages import (
-    BinaryContent,
-    ModelMessage,
-    ModelRequest,
-    ToolReturnPart,
-    UserPromptPart,
-)
-from pydantic_ai.models import Model
+from typing import TYPE_CHECKING, Sequence
 
 from .tools.result import Image
+
+if TYPE_CHECKING:
+    from pydantic_ai.messages import BinaryContent, ModelMessage
+    from pydantic_ai.models import Model
 
 # What one image is counted as in the context estimate. Providers charge by
 # pixels, from a few hundred tokens to a few thousand; this is the middle.
@@ -34,15 +33,16 @@ def with_images(text: str, images: Sequence[Image]) -> str | list[str | BinaryCo
     """The content of a message saying ``text`` and showing ``images``."""
     if not images:
         return text
+    from pydantic_ai.messages import BinaryContent
+
     return [text, *(BinaryContent(data=image.data, media_type=image.media_type) for image in images)]
 
 
 def _is_image(item: object) -> bool:
     """Whether ``item`` is an image, as an object or as a log record has it."""
-    if isinstance(item, BinaryContent):
-        return item.is_image
-    return (isinstance(item, dict) and item.get("kind") == "binary"
-            and str(item.get("media_type")).startswith("image/"))
+    if isinstance(item, dict):
+        return item.get("kind") == "binary" and str(item.get("media_type")).startswith("image/")
+    return getattr(item, "kind", None) == "binary" and item.is_image
 
 
 def content_text(content: object) -> str:
@@ -63,6 +63,8 @@ def images_of(content: object) -> tuple[Image, ...]:
     """The images in a live message's content, for whoever draws them."""
     if not isinstance(content, (list, tuple)):
         return ()
+    from pydantic_ai.messages import BinaryContent
+
     return tuple(Image(item.data, item.media_type) for item in content
                  if isinstance(item, BinaryContent) and item.is_image)
 
@@ -75,6 +77,8 @@ def replace_images(content: object, stand_in: object) -> object:
 
 
 def has_images(messages: Sequence[ModelMessage]) -> bool:
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+
     return any(
         isinstance(part, (UserPromptPart, ToolReturnPart)) and isinstance(part.content, list)
         and any(_is_image(item) for item in part.content)
@@ -83,6 +87,8 @@ def has_images(messages: Sequence[ModelMessage]) -> bool:
 
 def without_images(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
     """The messages with a line of text where each image was, on copies."""
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+
     sent: list[ModelMessage] = []
     for message in messages:
         if isinstance(message, ModelRequest) and has_images([message]):

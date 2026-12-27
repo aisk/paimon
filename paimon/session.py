@@ -1,4 +1,10 @@
-"""Append-only JSONL session persistence."""
+"""Append-only JSONL session persistence.
+
+Listing sessions and rendering a log work on the raw records and need nothing
+of pydantic-ai, which takes about a second to import. So it is imported only by
+the functions that build or parse messages, to keep ``paimon sessions`` and
+``paimon log`` quick.
+"""
 
 # Deferred annotations: the ``list`` classmethod shadows the builtin in the
 # class body, which would otherwise break ``list[dict]`` annotations below it.
@@ -9,25 +15,19 @@ import hashlib
 import json
 import os
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
-
-from pydantic import TypeAdapter
-from pydantic_ai.messages import (
-    ModelMessage,
-    ModelMessagesTypeAdapter,
-    ModelRequest,
-    ModelResponse,
-    RetryPromptPart,
-    ToolCallPart,
-    ToolReturnPart,
-    UserPromptPart,
-)
-from pydantic_ai.usage import RequestUsage
 
 from . import lockfile
 from .errors import PaimonError
 from .images import content_text
+
+if TYPE_CHECKING:
+    from pydantic import TypeAdapter
+    from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+    from pydantic_ai.usage import RequestUsage
 
 # Paimon writes three kinds of user message the user never typed. Each is
 # marked in its ModelRequest's metadata, under this key, as
@@ -72,7 +72,13 @@ SESSION_FORMAT_VERSION = 2
 # The first format whose logs may hold ``tool_result`` records.
 _TOOL_RESULT_FORMAT = 2
 
-_TOOL_RETURN = TypeAdapter(ToolReturnPart)
+
+@cache
+def _tool_return_adapter() -> TypeAdapter[ToolReturnPart]:
+    from pydantic import TypeAdapter
+    from pydantic_ai.messages import ToolReturnPart
+
+    return TypeAdapter(ToolReturnPart)
 
 
 class SessionError(PaimonError):
@@ -88,6 +94,8 @@ class SessionIncompleteError(SessionError):
 
 
 def _synthetic(kind: str, content: str, **fields: str) -> ModelRequest:
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
     return ModelRequest(parts=[UserPromptPart(content=content)],
                         metadata={_MARK: {"kind": kind, **fields}})
 
@@ -99,12 +107,10 @@ def _mark(message: ModelMessage | dict) -> dict:
     log (previews, ``paimon log``, the history tools) asks the same question
     the same way as code holding the parsed history.
     """
-    if isinstance(message, ModelRequest):
-        metadata = message.metadata
-    elif isinstance(message, dict) and message.get("kind") == "request":
-        metadata = message.get("metadata")
+    if isinstance(message, dict):
+        metadata = message.get("metadata") if message.get("kind") == "request" else None
     else:
-        return {}
+        metadata = message.metadata if getattr(message, "kind", None) == "request" else None
     mark = metadata.get(_MARK) if isinstance(metadata, dict) else None
     return mark if isinstance(mark, dict) else {}
 
@@ -166,10 +172,14 @@ def shell_text(message: ModelMessage | dict) -> tuple[str, str]:
 
 def dump_message(message: ModelMessage) -> dict:
     """One ModelMessage as plain JSON-compatible data."""
+    from pydantic_ai.messages import ModelMessagesTypeAdapter
+
     return ModelMessagesTypeAdapter.dump_python([message], mode="json")[0]
 
 
 def load_messages(raw: list) -> list[ModelMessage]:
+    from pydantic_ai.messages import ModelMessagesTypeAdapter
+
     return list(ModelMessagesTypeAdapter.validate_python(raw))
 
 
@@ -184,6 +194,8 @@ def _repair_orphan_tool_calls(messages: list[ModelMessage]) -> list[ModelMessage
     replays the same way each time; normally the pre-seeded placeholders
     answer everything and this changes nothing.
     """
+    from pydantic_ai.messages import ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart
+
     remaining = list(messages)
     repaired: list[ModelMessage] = []
     for index, message in enumerate(remaining):
@@ -579,7 +591,7 @@ class Session:
             return
         self.append({"type": "tool_result", "of": request_id, "index": index,
                      "timestamp": _now(),
-                     "part": _TOOL_RETURN.dump_python(request.parts[index], mode="json")})
+                     "part": _tool_return_adapter().dump_python(request.parts[index], mode="json")})
 
     def append_meta(self, kind: str, **fields) -> None:
         """Persist a lifecycle record that is not part of the conversation.

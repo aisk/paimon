@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from paimon import logtext, websearch
 from paimon.agent import Agent
-from paimon.config import Config, RunOptions
+from paimon.config import MODES, Config, RunOptions
 from paimon.tools.base import Caller
-from paimon.tools.permissions import MODES, gate
+from paimon.tools.permissions import gate
 from paimon.tools.registry import BACKGROUND_TOOLS, INTERACTIVE_TOOLS, SUBAGENT_DENIED, execute_tool
 from paimon.tools.result import ToolError
 from paimon.websearch import Result, WebSearchError

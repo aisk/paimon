@@ -40,12 +40,6 @@ async def confirm_for(confirm: ConfirmFn, origin: str, name: str, args: dict) ->
     finally:
         _ORIGIN.reset(token)
 
-# Permission modes: read (reads inside cwd, everything else refused), auto
-# (writes inside cwd and to the user's memory too, and a reviewer model decides
-# the rest), yolo (no check at all). In read and auto modes, shell commands recognized by
-# safe_command() run as well unless the safe_commands toggle is off.
-MODES = ("read", "auto", "yolo")
-
 USER_DENIAL = "User denied this operation."
 READ_DENIAL = ("Denied: read mode only allows reading inside the working directory and "
                "clearly read-only shell commands. Do not look for another way to do "

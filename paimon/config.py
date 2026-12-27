@@ -298,6 +298,12 @@ def _typed(path: Path, name: str, value: object, kind: str) -> object:
     return float(value) if kind == "number" else value
 
 
+# Permission modes: read (reads inside cwd, everything else refused), auto
+# (writes inside cwd and to the user's memory too, and a reviewer model decides
+# the rest), yolo (no check at all). In read and auto modes, shell commands recognized by
+# permissions.safe_command() run as well unless the safe_commands toggle is off.
+MODES = ("read", "auto", "yolo")
+
 # How hard the model is asked to think, least first. "off" asks for none, or
 # for as little as a model that cannot stop will do.
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
