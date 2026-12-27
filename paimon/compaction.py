@@ -28,7 +28,7 @@ from pydantic_ai.models import Model
 from . import retry
 from .errors import PaimonError
 from .images import IMAGE_TOKENS, replace_images
-from .llm import ask_once, response_text
+from .llm import request_once, request_settings, response_text
 from .session import summary_message
 
 
@@ -38,9 +38,10 @@ class CompactionError(PaimonError):
 
 _TOOL_RESULT_LIMIT = 2_000
 
-# Room for the summary: the output budget of the serialized request, and what
-# must be left of the window for the one asked in place.
-_SUMMARY_MAX_TOKENS = 2_048
+# Room a summary request leaves in the window for the answer, thinking
+# included. Not sent as a cap: a thinking model would spend it before the first
+# word, and a summary cut short is refused.
+_SUMMARY_ROOM = 8_192
 
 # Further room kept free in the window, for estimates that run low.
 _SUMMARY_SLACK = 2_000
@@ -200,6 +201,11 @@ def _serialize_messages(messages: list[ModelMessage]) -> str:
     return "\n".join(serialized)
 
 
+def _room(window: int) -> int:
+    """Tokens of the window a summary request leaves free, less on a small one."""
+    return min(_SUMMARY_ROOM, window // 4) + _SUMMARY_SLACK
+
+
 def _bounded(serialized: str, window: int | None) -> str:
     """Fit the serialized conversation into the summary request's own window.
 
@@ -208,7 +214,7 @@ def _bounded(serialized: str, window: int | None) -> str:
     and the tail (recent work) and elide the middle, cut at message-line
     boundaries.
     """
-    budget_tokens = (window - _SUMMARY_MAX_TOKENS - _SUMMARY_SLACK if window
+    budget_tokens = (window - _room(window) if window
                      else _DEFAULT_SUMMARY_INPUT_TOKENS)
     budget_bytes = max(8_000, budget_tokens * 4)
     byte_length = len(serialized.encode("utf-8"))
@@ -329,17 +335,16 @@ def _split(messages: list[ModelMessage], keep_recent_tokens: int, tokens_before:
 def _fits(prefix_tokens: int, window: int | None) -> bool:
     """Whether the prefix leaves room for a summary. With no window on record
     the provider is left to say: a refused request is not charged."""
-    return window is None or prefix_tokens <= window - _SUMMARY_MAX_TOKENS - _SUMMARY_SLACK
+    return window is None or prefix_tokens <= window - _room(window)
 
 
 async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
     """The checkpoint as the model's next answer in the conversation, "" when
     it has to be asked for the other way.
 
-    Its length is not capped: a cap is a setting no turn sends, and a thinking
-    model would spend it before the first word. A failure that is not about
-    what was sent (credentials, rate limit, network) raises, since the
-    serialized request would only meet it again.
+    Its length is not capped, a cap being a setting no turn sends. A failure
+    that is not about what was sent (credentials, rate limit, network) raises,
+    since the serialized request would only meet it again.
     """
     try:
         response = await ask(old, ModelRequest(parts=[UserPromptPart(content=CHECKPOINT_PROMPT)]))
@@ -349,8 +354,11 @@ async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
         if retry.is_context_overflow(exc) or retry.is_rejection(exc):
             return ""
         raise
-    # Text beside a tool call announces the call; it is no checkpoint.
-    return "" if response.tool_calls else response_text(response).strip()
+    # Text beside a tool call announces the call; it is no checkpoint. Nor is
+    # one that stops halfway: what it left out would be lost for good.
+    if response.tool_calls or response.finish_reason == "length":
+        return ""
+    return response_text(response).strip()
 
 
 async def _summarize_serialized(model: Model, old: list[ModelMessage], window: int | None) -> str:
@@ -363,12 +371,14 @@ Do not continue the conversation or answer its questions. {_CHECKPOINT}
 <conversation>
 {conversation}
 </conversation>"""
-    summary = await ask_once(
+    response = await request_once(
         model,
         [ModelRequest(parts=[
             SystemPromptPart(content="You create context checkpoint summaries for an AI coding agent."),
             UserPromptPart(content=prompt),
         ])],
-        max_tokens=_SUMMARY_MAX_TOKENS,
+        request_settings(model),
     )
-    return summary.strip()
+    if response.finish_reason == "length":
+        raise CompactionError("The context summary was cut off at the model's output limit")
+    return response_text(response).strip()

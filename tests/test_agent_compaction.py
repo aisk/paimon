@@ -152,9 +152,11 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         reply = self.replies.pop(0)
         if isinstance(reply, int):
             return httpx.Response(reply, json={"error": {"message": "no"}})
+        reply = dict(reply)
+        finish = reply.pop("finish_reason", "stop")
         return httpx.Response(200, json={
             **base, "object": "chat.completion",
-            "choices": [{"index": 0, "finish_reason": "stop",
+            "choices": [{"index": 0, "finish_reason": finish,
                          "message": {"role": "assistant", "content": None, **reply}}]})
 
     async def _agent(self, name: str = "gpt-5.5", **settings) -> Agent:
@@ -212,6 +214,21 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent), 3)
         self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
 
+    async def test_a_summary_cut_short_never_replaces_the_history(self) -> None:
+        cut = {"content": "## Goal\nhalf a", "finish_reason": "length"}
+        self.replies = [cut, {"content": "checkpoint"}]
+        agent = await self._agent()
+        self.assertEqual((await agent.compact_now()).summary, "checkpoint")
+        self.assertFalse({"max_tokens", "max_completion_tokens"} & self.sent[-1].keys())
+        agent.close()
+
+        self.replies = [cut, cut]
+        agent = await self._agent()
+        history = list(agent.history)
+        with self.assertRaises(compaction.CompactionError):
+            await agent.compact_now()
+        self.assertEqual(agent.history, history)
+
     async def test_a_tool_call_runs_nothing_and_the_summary_is_asked_for_apart(self) -> None:
         call = {"id": "c1", "type": "function",
                 "function": {"name": "shell", "arguments": json.dumps({"command": "touch ran"})}}
@@ -256,7 +273,7 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_prefix_the_window_cannot_take_is_only_sent_serialized(self) -> None:
         agent = await self._agent("mystery-1", compaction_enabled=False,
-                                  compaction_context_window=4_100)
+                                  compaction_context_window=2_600)
         await agent.compact_now()
 
         self.assertEqual(len(self.sent), 3)

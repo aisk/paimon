@@ -162,7 +162,9 @@ class PrefixFitTest(unittest.TestCase):
         self.assertAlmostEqual(prefix, 5_000, delta=50)
 
     def test_it_has_to_leave_room_for_the_summary(self) -> None:
-        self.assertTrue(compaction._fits(95_000, 100_000))
+        self.assertTrue(compaction._fits(89_000, 100_000))
+        self.assertFalse(compaction._fits(90_000, 100_000))
+        self.assertTrue(compaction._fits(3_000, 8_000), "a small window gives up less")
         self.assertFalse(compaction._fits(97_000, 100_000))
         self.assertTrue(compaction._fits(97_000, None))
 
