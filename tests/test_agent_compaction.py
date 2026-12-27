@@ -28,6 +28,7 @@ from paimon.events import (
     TextDelta,
 )
 from paimon.config import Config
+from paimon.logtext import render_record
 from paimon.session import (
     synthetic_kind,
 )
@@ -156,6 +157,8 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         finish = reply.pop("finish_reason", "stop")
         return httpx.Response(200, json={
             **base, "object": "chat.completion",
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020,
+                      "prompt_tokens_details": {"cached_tokens": 900 if body.get("tools") else 0}},
             "choices": [{"index": 0, "finish_reason": finish,
                          "message": {"role": "assistant", "content": None, **reply}}]})
 
@@ -226,6 +229,19 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(agent._prefix_cached(model))
         await agent.compact_now()
         self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+    async def test_the_log_keeps_what_the_summary_cost(self) -> None:
+        cut = {"content": "half a", "finish_reason": "length"}
+        for replies, usage in (([{"content": "checkpoint"}], (1000, 900, 0, 20)),
+                               ([cut, {"content": "checkpoint"}], (2000, 900, 0, 40))):
+            with self.subTest(replies=len(replies)):
+                self.replies = list(replies)
+                agent = await self._agent()
+                await agent.compact_now()
+                record = session_records(agent.session)[-1]
+                self.assertEqual(tuple(record["usage"].values()), usage)
+                self.assertIn("900 of them cached", render_record(1, record, False, {})[0])
+                agent.close()
 
     async def test_a_summary_cut_short_never_replaces_the_history(self) -> None:
         cut = {"content": "## Goal\nhalf a", "finish_reason": "length"}

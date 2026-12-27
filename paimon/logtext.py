@@ -186,8 +186,13 @@ def render_record(seq: int, record: dict | None, full: bool,
         return [f"[{seq}] system_prompt {content if full else f'({_chars(content)})'}"]
     if kind == "compaction":
         kept = record.get("kept_messages")
-        return [f"[{seq}] compacted: {record.get('tokens_before') or 0:,} tokens "
-                f"→ summary + {len(kept) if isinstance(kept, list) else 0} kept"]
+        line = (f"[{seq}] compacted: {record.get('tokens_before') or 0:,} tokens "
+                f"→ summary + {len(kept) if isinstance(kept, list) else 0} kept")
+        usage = record.get("usage")
+        if isinstance(usage, dict):
+            line += (f"  (summary request: {usage.get('input_tokens') or 0:,} tokens in, "
+                     f"{usage.get('cache_read_tokens') or 0:,} of them cached)")
+        return [line]
     if kind == "turn_end":
         line = f"[{seq}] turn_end {record.get('outcome') or '?'}"
         error = record.get("error")

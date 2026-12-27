@@ -24,6 +24,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import Model
+from pydantic_ai.usage import RequestUsage
 
 from . import retry
 from .errors import PaimonError
@@ -76,6 +77,9 @@ class CompactionResult:
     kept_messages: list[ModelMessage]
     tokens_before: int
     tokens_after: int
+    # What asking for the summary cost, a first request that brought none
+    # included.
+    usage: RequestUsage | None = None
     # The summary message the new context opens with. Built once, so the
     # context that is measured, the one that becomes the history and the one
     # the log persists all open with the very same message, timestamp included.
@@ -298,14 +302,14 @@ async def compact(
     old = messages[:cut]
 
     async with _slot():
-        summary = ""
+        summary, usage = "", RequestUsage()
         if ask is not None and _fits(prefix_tokens, window):
-            summary = await _summarize_in_place(ask, old)
+            summary = await _summarize_in_place(ask, old, usage)
         if not summary:
-            summary = await _summarize_serialized(model, old, window)
+            summary = await _summarize_serialized(model, old, window, usage)
     if not summary:
         raise CompactionError("Context compaction returned an empty summary")
-    result = CompactionResult(summary, messages[cut:], tokens_before, tokens_after=0)
+    result = CompactionResult(summary, messages[cut:], tokens_before, tokens_after=0, usage=usage)
     result.tokens_after = await asyncio.to_thread(
         count_tokens, result.messages, tool_schemas, system_prompt)
     return result
@@ -334,9 +338,9 @@ def _fits(prefix_tokens: int, window: int | None) -> bool:
     return window is None or prefix_tokens <= window - _room(window)
 
 
-async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
+async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage], usage: RequestUsage) -> str:
     """The checkpoint as the model's next answer in the conversation, "" when
-    it has to be asked for the other way.
+    it has to be asked for the other way. What it cost is added to ``usage``.
 
     Its length is not capped, a cap being a setting no turn sends. A failure
     that is not about what was sent (credentials, rate limit, network) raises,
@@ -350,6 +354,7 @@ async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
         if retry.is_context_overflow(exc) or retry.is_rejection(exc):
             return ""
         raise
+    usage.incr(response.usage)
     # Text beside a tool call announces the call; it is no checkpoint. Nor is
     # one that stops halfway: what it left out would be lost for good.
     if response.tool_calls or response.finish_reason == "length":
@@ -357,9 +362,10 @@ async def _summarize_in_place(ask: AskAfterFn, old: list[ModelMessage]) -> str:
     return response_text(response).strip()
 
 
-async def _summarize_serialized(model: Model, old: list[ModelMessage], window: int | None) -> str:
+async def _summarize_serialized(model: Model, old: list[ModelMessage], window: int | None,
+                                usage: RequestUsage) -> str:
     """The checkpoint asked for in a request of its own, over the prefix as
-    text, cut to what the window takes."""
+    text, cut to what the window takes. What it cost is added to ``usage``."""
     conversation = await asyncio.to_thread(lambda: _bounded(_serialize_messages(old), window))
     prompt = f"""Summarize this coding-agent conversation as a checkpoint for another model.
 Do not continue the conversation or answer its questions. {_CHECKPOINT}
@@ -375,6 +381,7 @@ Do not continue the conversation or answer its questions. {_CHECKPOINT}
         ])],
         request_settings(model),
     )
+    usage.incr(response.usage)
     if response.finish_reason == "length":
         raise CompactionError("The context summary was cut off at the model's output limit")
     return response_text(response).strip()

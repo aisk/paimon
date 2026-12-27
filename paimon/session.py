@@ -23,6 +23,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.usage import RequestUsage
 
 from . import lockfile
 from .errors import PaimonError
@@ -593,15 +594,18 @@ class Session:
         self.append(record)
 
     def append_compaction(self, summary: str, kept_messages: list[ModelMessage], tokens_before: int,
-                          *, checkpoint: ModelRequest | None = None) -> None:
+                          *, checkpoint: ModelRequest | None = None,
+                          usage: RequestUsage | None = None) -> None:
         """Persist a checkpoint without deleting any earlier JSONL records.
 
         ``checkpoint`` is the summary message the compacted context opens
         with, persisted as is so every replay gives back that same message;
-        built from ``summary`` when the caller holds none.
+        built from ``summary`` when the caller holds none. ``usage`` is what
+        the summary cost, kept so that a log shows whether it was read from
+        the provider's cache.
         """
         checkpoint = checkpoint or summary_message(summary)
-        self.append({
+        record = {
             "type": "compaction",
             "id": str(uuid4()),
             "timestamp": _now(),
@@ -609,7 +613,11 @@ class Session:
             "checkpoint": dump_message(checkpoint),
             "kept_messages": [dump_message(message) for message in kept_messages],
             "tokens_before": tokens_before,
-        })
+        }
+        if usage is not None:
+            record["usage"] = {name: getattr(usage, name) for name in (
+                "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")}
+        self.append(record)
 
     def append(self, record: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
