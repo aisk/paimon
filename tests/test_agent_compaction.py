@@ -159,11 +159,14 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
             "choices": [{"index": 0, "finish_reason": finish,
                          "message": {"role": "assistant", "content": None, **reply}}]})
 
-    async def _agent(self, name: str = "gpt-5.5", **settings) -> Agent:
-        """An agent after two turns, with all but the last answer to compact."""
+    def _model(self, name: str) -> OpenAIChatModel:
         client = AsyncOpenAI(api_key="k", max_retries=0, http_client=httpx.AsyncClient(
             transport=httpx.MockTransport(self._handle)))
-        model = OpenAIChatModel(name, provider=OpenAIProvider(openai_client=client))
+        return OpenAIChatModel(name, provider=OpenAIProvider(openai_client=client))
+
+    async def _agent(self, name: str = "gpt-5.5", **settings) -> Agent:
+        """An agent after two turns, with all but the last answer to compact."""
+        model = self._model(name)
         building = patch("paimon.agent.build_model", return_value=model)
         building.start()
         self.addCleanup(building.stop)
@@ -212,6 +215,16 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         agent.history[-1].timestamp -= timedelta(seconds=compaction.CACHE_LIFETIME + 1)
         await agent.compact_now()
         self.assertEqual(len(self.sent), 3)
+        self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
+
+    async def test_a_changed_model_or_thinking_level_has_nothing_cached(self) -> None:
+        agent = await self._agent(thinking="high")
+        model = agent._model()
+        self.assertTrue(agent._prefix_cached(model))
+        self.assertFalse(agent._prefix_cached(self._model("gpt-5.4")))
+        agent.config.thinking = "low"
+        self.assertFalse(agent._prefix_cached(model))
+        await agent.compact_now()
         self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])
 
     async def test_a_summary_cut_short_never_replaces_the_history(self) -> None:

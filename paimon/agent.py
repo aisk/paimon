@@ -442,6 +442,10 @@ class Agent:
         # to, and those responses are still the model's own (see
         # _strip_foreign_thinking).
         self._reported_ids: dict[tuple[str, str], set[str]] = {}
+        # The settings the last response was asked for with, since a change of
+        # thinking level loses the cache on some providers. None in a session
+        # just opened, whose log does not say.
+        self._answered_settings: dict | None = None
         # Models that refused a request for its images, by (system, name).
         self._image_blind: set[tuple[str, str]] = set()
         # Refusals in a row from the auto-mode reviewer; see _review.
@@ -688,7 +692,7 @@ class Agent:
         result = await compaction.compact(
             self.history,
             model=model,
-            ask=functools.partial(self._ask_after, model) if self._prefix_cached() else None,
+            ask=functools.partial(self._ask_after, model) if self._prefix_cached(model) else None,
             keep_recent_tokens=self.config.compaction_keep_recent_tokens,
             tokens_before=tokens_before,
             tool_schemas=self.tool_schemas,
@@ -771,12 +775,26 @@ class Agent:
             history = without_images(history)
         return [ModelRequest(parts=[SystemPromptPart(content=self.system_prompt)]), *history]
 
-    def _prefix_cached(self) -> bool:
-        """Whether the provider likely still has this conversation cached: it
-        has reported cache reads here, and its last answer is recent."""
+    def _prefix_cached(self, model: Model) -> bool:
+        """Whether the provider likely still has this conversation cached for
+        ``model``: the last answer is this model's, recent and asked for with
+        the settings a turn would send now, and the model has reported using
+        its cache here."""
+        aliases = self._reported_ids.get((model.system, model.model_name), set())
+
+        def own(answer: ModelResponse) -> bool:
+            return (answer.provider_name == model.system
+                    and _same_model(answer.model_name, model, aliases))
+
         answers = [message for message in self.history if isinstance(message, ModelResponse)]
-        return (any(answer.usage.cache_read_tokens for answer in answers)
-                and (datetime.now(timezone.utc) - answers[-1].timestamp).total_seconds() < compaction.CACHE_LIFETIME)
+        if not answers or not own(answers[-1]):
+            return False
+        if self._answered_settings not in (None, self._turn_settings(model)):
+            return False
+        age = (datetime.now(timezone.utc) - answers[-1].timestamp).total_seconds()
+        return (age < compaction.CACHE_LIFETIME
+                and any(answer.usage.cache_read_tokens or answer.usage.cache_write_tokens
+                        for answer in answers if own(answer)))
 
     def _turn_settings(self, model: Model) -> dict:
         return request_settings(model, self.session.id,
@@ -1338,6 +1356,7 @@ class Agent:
         stats are left in ``reply``; a failure that is not retried is
         recorded and raised."""
         request_messages = self._context(model)
+        settings = self._turn_settings(model)
         parameters = ModelRequestParameters(
             function_tools=self._tool_definitions, allow_text_output=True
         )
@@ -1352,7 +1371,7 @@ class Agent:
                 async with model_request_stream(
                     model,
                     request_messages,
-                    model_settings=self._turn_settings(model),
+                    model_settings=settings,
                     model_request_parameters=parameters,
                 ) as stream:
                     async for event in stream:
@@ -1366,6 +1385,7 @@ class Agent:
                             yield shown
                     reply.response = stream.get()
                     reply.stats = _request_stats(reply.response, first_event_at)
+                self._answered_settings = settings
                 break
             except (asyncio.CancelledError, GeneratorExit):
                 # Interrupted mid-stream: the partial text is persisted in
