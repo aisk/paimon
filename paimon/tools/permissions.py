@@ -6,7 +6,7 @@ import os
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from ..prompt import MEMORY_DIR, user_memory_path
+from ..config import MEMORY_DIR, user_memory_path
 from .base import Caller, ConfirmFn
 from .files import _inside, _real, _resolve
 from .registry import REGISTRY, execute_tool

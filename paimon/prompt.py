@@ -12,12 +12,10 @@ from datetime import date
 from pathlib import Path
 from typing import Collection, Sequence
 
-from .config import config_root
+from .config import MEMORY_DIR, MEMORY_FILE, user_memory_path
 from .skills import Skill, format_skills_for_prompt
 
 CONTEXT_FILE = "AGENTS.md"
-MEMORY_FILE = "MEMORY.md"
-MEMORY_DIR = "memory"
 
 # What is loaded of MEMORY.md. It rides along with every request, so it is held
 # to an index; the details belong in files the model reads when it needs them.
@@ -192,11 +190,6 @@ def load_context_files(cwd: Path) -> list[tuple[Path, str]]:
     return found
 
 
-def user_memory_path() -> Path:
-    """The MEMORY.md that follows the user into every directory."""
-    return config_root() / MEMORY_FILE
-
-
 def _memory_block(path: Path, scope: str) -> str:
     """One MEMORY.md as a tagged block, "" when it is missing or unreadable."""
     try:
@@ -208,7 +201,7 @@ def _memory_block(path: Path, scope: str) -> str:
     if len(content) > MEMORY_MAX_CHARS:
         content = (f"{content[:MEMORY_MAX_CHARS]}\n\n[{MEMORY_FILE} is {len(content)} characters; "
                    f"only the first {MEMORY_MAX_CHARS} are loaded. Move details into files "
-                   "under memory/ and keep this one an index.]")
+                   f"under {MEMORY_DIR}/ and keep this one an index.]")
     return f'\n\n<memory scope="{scope}" path="{path}">\n{content}\n</memory>'
 
 

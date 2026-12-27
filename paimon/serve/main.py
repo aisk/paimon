@@ -10,9 +10,8 @@ import sys
 from pathlib import Path
 
 from .. import lockfile
-from ..config import Config, config_path
+from ..config import MEMORY_FILE, Config, config_path
 from ..errors import PaimonError
-from ..prompt import MEMORY_FILE
 from ..session import data_dir, project_key
 from . import settings as settings_module
 from .cron import CronSource, CronStore

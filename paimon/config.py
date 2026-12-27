@@ -70,6 +70,17 @@ def config_root() -> Path:
     return Path(override) if override else Path.home() / ".config" / "paimon"
 
 
+# The index of a memory, the user's or a directory's, and the folder next to it
+# that holds the details.
+MEMORY_FILE = "MEMORY.md"
+MEMORY_DIR = "memory"
+
+
+def user_memory_path() -> Path:
+    """The MEMORY.md that follows the user into every directory."""
+    return config_root() / MEMORY_FILE
+
+
 def config_path() -> Path:
     return config_root() / "config.json"
 

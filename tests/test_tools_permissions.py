@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from paimon.prompt import user_memory_path
+from paimon.config import user_memory_path
 from paimon.tools.base import Caller, ToolContext
 from paimon.tools.files import _glob, _inside
 from paimon.tools.permissions import _GIT_LOCATION_ENV, MODES, gate, safe_command

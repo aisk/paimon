@@ -198,7 +198,9 @@
         <h2 id="tools">Tools</h2>
         <p>
           What the model can call. The last column says what holds a call back outside
-          <code>yolo</code> mode, where nothing does.
+          <code>yolo</code> mode, where nothing does. Your memory is
+          <code>~/.config/paimon/MEMORY.md</code> and the files in <code>memory/</code> next to
+          it, of which only the Markdown ones can be written.
         </p>
         <div class="table-wrap">
           <table>
@@ -206,10 +208,10 @@
               <tr><th>tool</th><th>what it does</th><th>held when</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>read_file</code></td><td>Read a text file with line numbers, or look at an image.</td><td>outside the working directory</td></tr>
-              <tr><td><code>glob</code></td><td>Find files by pattern, newest first.</td><td>outside the working directory</td></tr>
-              <tr><td><code>grep</code></td><td>Search file contents for a regular expression.</td><td>outside the working directory</td></tr>
-              <tr><td><code>write_file</code></td><td>Create or overwrite a file.</td><td>always in <code>read</code>; in <code>auto</code> outside the working directory or inside <code>.git</code></td></tr>
+              <tr><td><code>read_file</code></td><td>Read a text file with line numbers, or look at an image.</td><td>outside the working directory and your memory</td></tr>
+              <tr><td><code>glob</code></td><td>Find files by pattern, newest first.</td><td>outside the working directory and your memory</td></tr>
+              <tr><td><code>grep</code></td><td>Search file contents for a regular expression.</td><td>outside the working directory and your memory</td></tr>
+              <tr><td><code>write_file</code></td><td>Create or overwrite a file.</td><td>always in <code>read</code>; in <code>auto</code> outside the working directory and your memory, or inside <code>.git</code></td></tr>
               <tr><td><code>edit_file</code></td><td>Replace one exact substring in a file.</td><td>as <code>write_file</code></td></tr>
               <tr><td><code>shell</code></td><td>Run a command and return its output.</td><td>unless the command is recognized as read-only</td></tr>
               <tr><td><code>run_background</code></td><td>Start a long-running command in a tab of its own.</td><td>always</td></tr>

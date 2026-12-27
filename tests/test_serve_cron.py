@@ -7,8 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from paimon.agent import Agent
-from paimon.config import Config
-from paimon.prompt import user_memory_path
+from paimon.config import Config, user_memory_path
 from paimon.serve.cron import CronSource, CronStore, next_run, parse_schedule
 from paimon.serve.tools import cron_tools, message_tool
 from paimon.session import Session

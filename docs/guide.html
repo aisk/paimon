@@ -135,13 +135,14 @@ paimon status</code></pre>
             <tbody>
               <tr>
                 <td><code>read</code></td>
-                <td>Reads inside the working directory and a small set of clearly read-only
+                <td>Reads inside the working directory and of your <a href="#memory">memory</a>,
+                  and a small set of clearly read-only
                   commands (<code>ls</code>, <code>cat</code>, <code>git status</code>, …).
                   Everything else is refused.</td>
               </tr>
               <tr>
                 <td><code>auto</code></td>
-                <td>The same, plus edits inside the working directory. Everything else goes to
+                <td>The same, plus edits to those files. Everything else goes to
                   a reviewer model, which answers allow or block.</td>
               </tr>
               <tr>

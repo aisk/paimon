@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 from paimon import config as config_module
 from paimon.agent import Agent, AgentBusyError
-from paimon.config import Config
-from paimon.prompt import MEMORY_MAX_CHARS, build_system_prompt, user_memory_path
+from paimon.config import Config, user_memory_path
+from paimon.prompt import MEMORY_MAX_CHARS, build_system_prompt
 from paimon.session import job_message, job_text
 from paimon.tools.registry import REGISTRY
 

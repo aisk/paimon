@@ -28,7 +28,7 @@ The first launch asks for a provider, its API base and key, then a model. The fi
 
 Then just type what you want done. Write `@path/to/file` in a prompt to hand a file or an image to the agent. A line starting with `!` runs in a shell instead of being sent.
 
-While it runs: `Shift+Tab` switches how much the agent may do on its own (**read** only reads, **auto** edits inside the working directory and has a second model call approve everything else, **yolo** checks nothing and is the default), `Esc` interrupts the current turn, `Ctrl+P` opens the command palette, `Ctrl+T` opens another session in a pane of its own, `Ctrl+C` quits.
+While it runs: `Shift+Tab` switches how much the agent may do on its own (**read** only reads, **auto** edits inside the working directory and its memory of you, and has a second model call approve everything else, **yolo** checks nothing and is the default), `Esc` interrupts the current turn, `Ctrl+P` opens the command palette, `Ctrl+T` opens another session in a pane of its own, `Ctrl+C` quits.
 
 ## Common commands
 
