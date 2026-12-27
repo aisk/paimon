@@ -20,6 +20,7 @@ from pydantic_ai.messages import (
     ModelResponse,
     SystemPromptPart,
     ThinkingPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -28,7 +29,7 @@ from pydantic_ai.usage import RequestUsage
 
 from . import retry
 from .errors import PaimonError
-from .images import IMAGE_TOKENS, replace_images
+from .images import IMAGE_TOKENS, content_text, replace_images
 from .llm import request_once, request_settings, response_text
 from .session import summary_message
 
@@ -210,31 +211,35 @@ def _call_args(args: object) -> object:
     return args
 
 
+def _entry(label: str, text: str) -> str:
+    """One entry of the conversation as text. Its further lines are indented,
+    so that a tool result with "[User]:" in it is not read as the user."""
+    return f"[{label}]: " + text.replace("\n", "\n  ")
+
+
 def _serialize_messages(messages: list[ModelMessage]) -> str:
-    """Message-per-line JSON for the summary prompt, with reasoning dropped and
-    long tool arguments and results cut."""
-    serialized: list[str] = []
+    """The conversation as text for the summary prompt, an entry per part, with
+    reasoning dropped and long tool arguments and results cut.
+
+    Only what the model was sent is in it: a part's metadata is paimon's own
+    bookkeeping (a "!" run's output again, in full, a script's nested calls).
+    """
+    entries: list[str] = []
     for message in messages:
-        if isinstance(message, ModelResponse):
-            message = ModelResponse(
-                parts=[part for part in message.parts if not isinstance(part, ThinkingPart)],
-                model_name=message.model_name,
-                timestamp=message.timestamp,
-            )
-        raw = ModelMessagesTypeAdapter.dump_python([message], mode="json")[0]
-        # Metadata is paimon's own bookkeeping, never sent to the model: a
-        # synthetic message's mark (a "!" run's output again, in full), a
-        # result's status detail, a script's nested calls.
-        raw.pop("metadata", None)
-        for part in raw.get("parts") or []:
-            part.pop("metadata", None)
-            content = part["content"] = replace_images(part.get("content"), "[image]")
-            if part.get("part_kind") == "tool-return" and isinstance(content, str):
-                part["content"] = _clip(content)
-            elif part.get("part_kind") == "tool-call":
-                part["args"] = _clip_args(_call_args(part.get("args")))
-        serialized.append(json.dumps(raw, ensure_ascii=False))
-    return "\n".join(serialized)
+        for part in message.parts:
+            if isinstance(part, ThinkingPart):
+                continue
+            if isinstance(part, ToolCallPart):
+                args = json.dumps(_clip_args(_call_args(part.args)), ensure_ascii=False)
+                entries.append(_entry("Tool call", f"{part.tool_name} {args}"))
+                continue
+            text = content_text(replace_images(getattr(part, "content", None), "[image]"))
+            if isinstance(part, ToolReturnPart):
+                outcome = "" if part.outcome == "success" else f", {part.outcome}"
+                entries.append(_entry(f"Result of {part.tool_name}{outcome}", _clip(text)))
+            elif text:
+                entries.append(_entry("Assistant" if isinstance(message, ModelResponse) else "User", text))
+    return "\n".join(entries)
 
 
 def _room(window: int) -> int:
@@ -247,8 +252,7 @@ def _bounded(serialized: str, window: int | None) -> str:
 
     The compaction request must never itself overflow — it is what runs when
     the context is already too big. Keep the head (the goal, the constraints)
-    and the tail (recent work) and elide the middle, cut at message-line
-    boundaries.
+    and the tail (recent work) and elide the middle, cut between lines.
     """
     budget_tokens = (window - _room(window) if window
                      else _DEFAULT_SUMMARY_INPUT_TOKENS)

@@ -1,5 +1,4 @@
 import asyncio
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -265,8 +264,6 @@ class ImageAccountingTest(unittest.TestCase):
 
         self.assertLess(len(serialized), 2_000)
         self.assertEqual(serialized.count("[image]"), 2)
-        for line in serialized.splitlines():
-            json.loads(line)
 
     def test_the_words_of_dumped_content_leave_the_image_out(self) -> None:
         raw = compaction.ModelMessagesTypeAdapter.dump_python(self._messages(PNG), mode="json")
