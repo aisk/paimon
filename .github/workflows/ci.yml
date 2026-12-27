@@ -23,9 +23,7 @@ jobs:
             python-version: "3.14"
           - os: macos-latest
             python-version: "3.11"
-          # Intel, for the other architecture and because the ARM machines of
-          # macos-latest are at times all taken.
-          - os: macos-26-intel
+          - os: macos-latest
             python-version: "3.14"
     steps:
       - uses: actions/checkout@v4
