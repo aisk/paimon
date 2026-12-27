@@ -390,7 +390,7 @@ class Agent:
                  model_override: str | None = None,
                  skills: Sequence[Skill] = (),
                  skill_diagnostics: Sequence[SkillDiagnostic] = (),
-                 appended: str | None = None):
+                 appended: str | None = None, unattended: bool = False):
         self.cwd = Path(cwd or Path.cwd())
         # The skills listed in the system prompt and expandable by /skill:name,
         # with whatever discovery had to complain about (for the UI to show).
@@ -410,6 +410,8 @@ class Agent:
         self.jobs = Jobs(self.cwd, open_child=lambda model: me()._open_child(model),
                          check_model=lambda name: me()._built(name, None))
         self.mode = mode
+        # Nobody watches this run (a scheduled job): see Caller.
+        self.unattended = unattended
         self.config = config or Config.load()
         # What the process was launched with on top of the config. Handed on
         # to every agent opened from this one.
@@ -470,7 +472,8 @@ class Agent:
              append_system_prompt: str | None = None,
              toolset: dict[str, Tool] | None = None,
              model_override: str | None = None,
-             parent_session_id: str | None = None) -> "Agent":
+             parent_session_id: str | None = None,
+             unattended: bool = False) -> "Agent":
         """Start a new session, or resume ``session``, and take its lock.
 
         ``run_options`` are the launch switches layered over ``config``;
@@ -487,7 +490,9 @@ class Agent:
         ``parent_session_id`` marks the new session as a subagent's, which
         keeps it out of the session listings its parent shows up in. It
         applies to new sessions only and is ignored on resume, where the
-        header already says.
+        header already says. ``unattended`` is for a run nobody watches: auto
+        mode then reviews its changes to the user's memory. Its subagents
+        inherit it.
 
         Raises ``SessionBusyError`` when the session is already open (here or
         in another process) and ``SessionIncompleteError`` when a resumed log
@@ -527,7 +532,8 @@ class Agent:
             return cls(session, system_prompt, cwd=cwd, confirm=confirm, ask=ask, mode=mode,
                        config=config, run_options=run_options, toolset=toolset,
                        model_override=model_override,
-                       skills=skills, skill_diagnostics=skill_diagnostics, appended=appended)
+                       skills=skills, skill_diagnostics=skill_diagnostics, appended=appended,
+                       unattended=unattended)
         except BaseException:
             session.unlock()
             raise
@@ -924,7 +930,8 @@ class Agent:
         """
         return Caller(cwd=self.cwd, mode=self.mode, registry=self.toolset,
                       safe_commands=self.run_options.safe_commands(self.config),
-                      ctx=self.tool_context, confirm=self.confirm, review=self._review)
+                      ctx=self.tool_context, unattended=self.unattended,
+                      confirm=self.confirm, review=self._review)
 
     async def _refusal(self, name: str, args: dict) -> str | None:
         """Authorize a tool the loop runs itself, the way run_tool does the rest:
@@ -1031,7 +1038,7 @@ class Agent:
             model_override=model or self.model_override,
             # Marked as this session's child so it stays out of the session
             # lists and out of `paimon -c`.
-            parent_session_id=self.session.id)
+            parent_session_id=self.session.id, unattended=self.unattended)
         confirm.child = weakref.ref(child)
         return child
 

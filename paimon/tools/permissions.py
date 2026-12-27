@@ -703,7 +703,9 @@ def gate(name: str, args: dict, caller: Caller) -> str:
     if tool.access == "write" and mode == "auto":
         if inside and not _in_git_dir(resolved, cwd):
             return "allow"
-        if _in_user_memory(resolved) and resolved.resolve().suffix == ".md":
+        # What goes in there reaches every later session, so a run nobody
+        # watches has it reviewed.
+        if not caller.unattended and _in_user_memory(resolved) and resolved.resolve().suffix == ".md":
             return "allow"
     return held
 

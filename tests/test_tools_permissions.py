@@ -55,6 +55,8 @@ class GateTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(gate("edit_file", {"path": str(path)}, self.caller(mode)), write)
         self.assertEqual(gate("glob", {"pattern": "*", "path": str(root / "memory")},
                               self.caller("read")), "allow")
+        self.assertEqual(gate("write_file", {"path": str(index)}, self.caller("auto", unattended=True)), "review")
+        self.assertEqual(gate("read_file", {"path": str(index)}, self.caller("auto", unattended=True)), "allow")
         for name in ("config.json", "memory/link.md", "memory/../config.json", "skills/x/SKILL.md"):
             for tool in ("read_file", "write_file"):
                 self.assertEqual(gate(tool, {"path": str(root / name)}, self.caller("auto")), "review")

@@ -126,7 +126,7 @@ class Hub:
 
     def _agent(self, event: Event, toolset: dict[str, Tool], **kwargs) -> Agent:
         return Agent.open(cwd=self._cwd, mode=event.policy.mode, config=self._config,
-                          toolset=toolset, **kwargs)
+                          toolset=toolset, unattended=not event.policy.interactive, **kwargs)
 
     # ---- ephemeral runs -----------------------------------------------------
 

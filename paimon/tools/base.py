@@ -103,7 +103,9 @@ class Caller:
     the full REGISTRY. ``safe_commands`` lets shell commands recognized as
     clearly read-only through (see safe_command); False holds every command.
     ``ctx`` carries the calling agent's own state, so gating decisions that
-    depend on what this agent did earlier stay scoped to it. ``confirm`` and
+    depend on what this agent did earlier stay scoped to it. ``unattended``
+    says nobody is watching the run, so auto mode has changes to the user's
+    memory reviewed instead of letting them through. ``confirm`` and
     ``review`` are who decides a held call (see authorize).
     """
 
@@ -112,5 +114,6 @@ class Caller:
     registry: dict[str, Tool] | None = None
     safe_commands: bool = True
     ctx: ToolContext | None = None
+    unattended: bool = False
     confirm: ConfirmFn | None = None
     review: ReviewFn | None = None

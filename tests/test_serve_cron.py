@@ -2,10 +2,13 @@ import asyncio
 import contextlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from paimon.agent import Agent
+from paimon.config import Config
+from paimon.prompt import user_memory_path
 from paimon.serve.cron import CronSource, CronStore, next_run, parse_schedule
 from paimon.serve.tools import cron_tools, message_tool
 from paimon.session import Session
@@ -220,6 +223,27 @@ class SchedulerTest(ServeCase):
             await until(lambda: job.last_status)
         self.assertEqual(self.source.out.asked, [])
         self.assertFalse((self.cwd / "made").exists())
+
+    async def test_the_users_memory_changes_only_as_the_reviewer_allows(self) -> None:
+        self.serving.cancel()
+        self.begin(mode="auto")
+        memory = user_memory_path()
+        write = ("write_file", {"path": str(memory), "content": "- likes tea"})
+        job = self.add()
+        for refusal, written in (("not asked for", False), (None, True)):
+            self.model.steps = [write]
+            job.last_status = None
+            with patch.object(Agent, "_review", AsyncMock(return_value=refusal)) as reviewed:
+                self.advance(60)
+                await until(lambda: job.last_status)
+            reviewed.assert_awaited_once()
+            self.assertEqual(memory.exists(), written)
+
+    async def test_a_subagent_of_an_unattended_run_is_unattended(self) -> None:
+        for unattended in (True, False):
+            with Agent.open(cwd=self.cwd, config=Config(model="test:stub"), unattended=unattended) as agent:
+                with agent._open_child(None) as child:
+                    self.assertEqual(child._caller().unattended, unattended)
 
 
 # ---- tools ------------------------------------------------------------------
