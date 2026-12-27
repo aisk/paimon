@@ -212,7 +212,7 @@ class CachedPrefixTest(unittest.IsolatedAsyncioTestCase):
         self.sent.clear()
         self.cached, self.replies = 90, [{"content": "checkpoint"}]
         agent = await self._agent()
-        agent.history[-1].timestamp -= timedelta(seconds=compaction.CACHE_LIFETIME + 1)
+        agent.history[-1].timestamp -= timedelta(seconds=agent.config.compaction_cache_lifetime + 1)
         await agent.compact_now()
         self.assertEqual(len(self.sent), 3)
         self.assertIn("<conversation>", self.sent[-1]["messages"][-1]["content"])

@@ -40,9 +40,9 @@ class Settings:
     cron_timeout: float = 1800.0
     # Seconds after its last turn at which a chat is compacted, None for never,
     # and the tokens its context must be over. By default just before a
-    # provider drops its prompt cache (see compaction.CACHE_LIFETIME), and only
+    # provider drops its prompt cache (see Config.compaction_cache_lifetime), and only
     # where a summary costs less than sending the context again.
-    compact_idle: float | None = 480.0
+    compact_idle: float | None = 240.0
     compact_tokens: int = 50_000
     timezone: str = "UTC"
     intro: str = DEFAULT_INTRO

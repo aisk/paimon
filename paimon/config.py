@@ -338,6 +338,9 @@ class Config:
     compaction_keep_recent_tokens: int = 20_000
     # Stands in for the built-in window table on model names it does not know.
     compaction_context_window: int | None = None
+    # Seconds a provider is taken to keep a prompt cached after a request. Few
+    # promise a time; five minutes is the shortest any is known for.
+    compaction_cache_lifetime: float = 300.0
     # Extra skill files or directories, on top of the default locations.
     # Edited by hand; never written back.
     skills: list[str] = field(default_factory=list)
@@ -377,6 +380,8 @@ class Config:
                                                   "compaction.keep_recent_tokens"),
             compaction_context_window=setting(compaction, "context_window", "int or null", None,
                                               "compaction.context_window"),
+            compaction_cache_lifetime=setting(compaction, "cache_lifetime", "number",
+                                              cls.compaction_cache_lifetime, "compaction.cache_lifetime"),
             skills=[str(p) for p in skills] if isinstance(skills, list) else [],
             code_mode=setting(data, "code_mode", "bool", cls.code_mode),
             intro=setting(data, "intro", "text", None),

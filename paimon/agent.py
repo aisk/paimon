@@ -792,7 +792,7 @@ class Agent:
         if self._answered_settings not in (None, self._turn_settings(model)):
             return False
         age = (datetime.now(timezone.utc) - answers[-1].timestamp).total_seconds()
-        return (age < compaction.CACHE_LIFETIME
+        return (age < self.config.compaction_cache_lifetime
                 and any(answer.usage.cache_read_tokens or answer.usage.cache_write_tokens
                         for answer in answers if own(answer)))
 

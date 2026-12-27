@@ -268,6 +268,7 @@
               <tr><td><code>compaction.reserve_tokens</code></td><td><code>16384</code></td><td>Compact once fewer than this many tokens of the window are left.</td></tr>
               <tr><td><code>compaction.keep_recent_tokens</code></td><td><code>20000</code></td><td>About how much of the recent conversation is kept as it is.</td></tr>
               <tr><td><code>compaction.context_window</code></td><td><code>null</code></td><td>The window to assume for a model Paimon does not know.</td></tr>
+              <tr><td><code>compaction.cache_lifetime</code></td><td><code>300</code></td><td>Seconds after a request for which the provider is taken to have the conversation cached. Raise it for one that keeps it longer.</td></tr>
             </tbody>
           </table>
         </div>
@@ -294,7 +295,7 @@
               <tr><td><code>mode</code></td><td><code>auto</code></td><td>The permission mode of chat turns.</td></tr>
               <tr><td><code>cron_mode</code></td><td><code>auto</code></td><td>The permission mode of scheduled runs. Nobody can approve a call there, so what the reviewer refuses stays refused.</td></tr>
               <tr><td><code>cron_timeout</code></td><td><code>1800</code></td><td>Seconds a scheduled run may take.</td></tr>
-              <tr><td><code>compact_idle</code></td><td><code>480</code></td><td>Seconds after its last turn at which a chat with a long context is summarized, once, before the provider drops it from its prompt cache. Past ten minutes the summary itself is charged in full. <code>false</code> turns it off, and so does <code>compaction.enabled: false</code>.</td></tr>
+              <tr><td><code>compact_idle</code></td><td><code>240</code></td><td>Seconds after its last turn at which a chat with a long context is summarized, once, before the provider drops it from its prompt cache. Past <code>compaction.cache_lifetime</code> the summary itself is charged in full. <code>false</code> turns it off, and so does <code>compaction.enabled: false</code>.</td></tr>
               <tr><td><code>compact_tokens</code></td><td><code>50000</code></td><td>The context has to be longer than this for <code>compact_idle</code> to apply.</td></tr>
               <tr><td><code>timezone</code></td><td>the system's</td><td>The IANA timezone of schedules that name none.</td></tr>
               <tr><td><code>intro</code></td><td><code>null</code></td><td>What the system prompt opens with, in place of the built-in “personal assistant” one. The top-level <code>intro</code> does not apply here.</td></tr>

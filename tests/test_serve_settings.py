@@ -24,7 +24,7 @@ def test_defaults_are_the_cautious_ones():
     loaded = settings.load()
     assert (loaded.mode, loaded.cron_mode, loaded.timezone) == ("auto", "auto", "Asia/Tokyo")
     assert loaded.telegram_allow == {7}
-    assert (loaded.compact_idle, loaded.compact_tokens) == (480, 50_000)
+    assert (loaded.compact_idle, loaded.compact_tokens) == (240, 50_000)
 
 
 def test_compacting_an_idle_chat_is_set_and_turned_off():

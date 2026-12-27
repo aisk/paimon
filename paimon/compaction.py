@@ -237,10 +237,6 @@ def _bounded(serialized: str, window: int | None) -> str:
             f"conversation omitted so this summary request fits the model ...]\n{tail}")
 
 
-# Seconds a provider is taken to keep a prompt cached. Few promise a time; most
-# are observed to drop it after five to ten minutes without a request.
-CACHE_LIFETIME = 600.0
-
 # What a checkpoint must hold, however it is asked for.
 _CHECKPOINT = """Be concise, but preserve exact
 file paths, commands, errors, user requirements, completed work, and the next steps.
